@@ -1,0 +1,2164 @@
+#!/usr/bin/env python3
+"""SouzaPaper - painel de wallpapers animados para Windows 10 e 11 (Souza Store)."""
+import argparse
+import ctypes
+import hashlib
+import json
+import logging
+import os
+import sys
+from ctypes import wintypes
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+from urllib.parse import quote
+
+if sys.platform != "win32":
+    sys.exit("SouzaPaper roda apenas no Windows 10 ou 11.")
+if sys.getwindowsversion().build < 10240:
+    sys.exit("SouzaPaper requer Windows 10 ou superior.")
+
+import winreg
+from PySide6.QtCore import QObject, QRect, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import (QColor, QFont, QIcon, QImage, QLinearGradient, QMovie,
+                           QPainter, QPainterPath, QPixmap)
+from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink
+try:
+    from PySide6.QtMultimediaWidgets import QVideoWidget
+    HAS_VIDEO_WIDGET = True
+except ImportError:  # sem o modulo: cai no caminho por CPU (mais pesado, mas funciona)
+    HAS_VIDEO_WIDGET = False
+from PySide6.QtNetwork import (QLocalServer, QLocalSocket, QNetworkAccessManager,
+                               QNetworkReply, QNetworkRequest)
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox,
+                               QDialog, QFileDialog, QFormLayout, QFrame,
+                               QHBoxLayout, QLabel, QLineEdit, QListView,
+                               QListWidget, QListWidgetItem, QMainWindow, QMenu,
+                               QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSlider,
+                               QStackedLayout, QStackedWidget, QSystemTrayIcon,
+                               QVBoxLayout, QWidget)
+
+from license import LicenseError, LicenseInfo, Licensing
+from gallery_admin import AdminStore, GalleryPublisher
+from monitor_setup import PORTRAIT, SetupDialog, normalize_layout
+
+import importlib.util
+
+# O motor web (Chromium) pesa ~150 MB: so e carregado quando um wallpaper HTML e usado.
+HAS_WEB = importlib.util.find_spec("PySide6.QtWebEngineWidgets") is not None
+QWebEnginePage = QWebEngineView = None
+
+
+def load_web() -> bool:
+    global QWebEnginePage, QWebEngineView
+    if QWebEngineView is None and HAS_WEB:
+        from PySide6.QtWebEngineCore import QWebEnginePage as _Page
+        from PySide6.QtWebEngineWidgets import QWebEngineView as _View
+        QWebEnginePage, QWebEngineView = _Page, _View
+    return QWebEngineView is not None
+
+APP_NAME = "SouzaPaper"
+APP_VERSION = "2.3.0"
+SERVER_NAME = "SouzaPaper-singleton"
+APP_DIR = Path(os.environ.get("APPDATA", Path.home())) / APP_NAME
+THUMB_DIR = APP_DIR / "thumbs"
+CONFIG_PATH = APP_DIR / "config.json"
+LOG_PATH = APP_DIR / "livepaper.log"
+ICON_PATH = Path(__file__).with_name("icon.ico")
+ASSETS = Path(__file__).with_name("assets")
+BUNDLED_DIR = Path(__file__).with_name("wallpapers")
+GALLERY_DIR = APP_DIR / "galeria"
+GALLERY_CACHE = APP_DIR / "galeria_v2.json"
+GALLERY_OWNER = "souzg2167-design"
+GALLERY_REPO = "souza-store-wallpapers"
+GALLERY_BRANCH = "main"
+GALLERY_RAW = f"https://raw.githubusercontent.com/{GALLERY_OWNER}/{GALLERY_REPO}/{GALLERY_BRANCH}"
+ADMIN_PATH = APP_DIR / "admin.bin"
+GALLERY_REFRESH_MS = 20 * 60 * 1000
+USER_AGENT = b"SouzaPaper"
+VIDEO_EXT = {".mp4", ".webm", ".mkv", ".mov", ".avi", ".wmv", ".m4v"}
+IMAGE_EXT = {".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp"}
+HTML_EXT = {".html", ".htm"} if HAS_WEB else set()
+SUPPORTED_EXT = VIDEO_EXT | IMAGE_EXT | HTML_EXT
+FIT_MODES = {"fill": "Preencher", "fit": "Ajustar", "stretch": "Esticar"}
+FIT_QT = {"fill": Qt.KeepAspectRatioByExpanding, "fit": Qt.KeepAspectRatio,
+          "stretch": Qt.IgnoreAspectRatio}
+DEFAULT_CONFIG = {"library": [], "assignments": {}, "volume": 50, "muted": True,
+                  "pause_on_fullscreen": True, "fit_mode": "fill",
+                  "start_minimized": False, "minimize_to_tray": True, "bundled_seen": [], "transparency": True,
+                  "pause_on_maximized": True, "pause_on_battery": True, "setup_done": False,
+                  "monitor_layout": {}, "setup_devices": [], "gallery_seen": []}
+SHELL_CLASSES = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"}
+LICENSE_RECHECK_MS = 6 * 3600 * 1000
+
+log = logging.getLogger(APP_NAME)
+
+
+def kind_of(path: str):
+    ext = Path(path).suffix.lower()
+    if ext in VIDEO_EXT:
+        return "video"
+    if ext in IMAGE_EXT:
+        return "image"
+    if ext in HTML_EXT:
+        return "html"
+    return None
+
+
+def app_icon() -> QIcon:
+    if ICON_PATH.exists():
+        return QIcon(str(ICON_PATH))
+    pm = QPixmap(64, 64)
+    pm.fill(QColor("#7c5cff"))
+    return QIcon(pm)
+
+
+# ======================= Win32 =======================
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+MONITORENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC,
+                                     ctypes.POINTER(wintypes.RECT), wintypes.LPARAM)
+
+
+class MONITORINFOEXW(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD),
+                ("szDevice", wintypes.WCHAR * 32)]
+
+
+user32.FindWindowW.restype = wintypes.HWND
+user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+user32.FindWindowExW.restype = wintypes.HWND
+user32.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
+user32.SendMessageTimeoutW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM,
+                                       wintypes.UINT, wintypes.UINT, ctypes.POINTER(ctypes.c_size_t)]
+user32.EnumWindows.argtypes = [WNDENUMPROC, wintypes.LPARAM]
+user32.EnumDisplayMonitors.argtypes = [wintypes.HDC, ctypes.c_void_p, MONITORENUMPROC, wintypes.LPARAM]
+user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.c_void_p]
+user32.MonitorFromWindow.restype = wintypes.HMONITOR
+user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+user32.GetForegroundWindow.restype = wintypes.HWND
+user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+user32.IsWindow.argtypes = [wintypes.HWND]
+user32.SetParent.restype = wintypes.HWND
+user32.SetParent.argtypes = [wintypes.HWND, wintypes.HWND]
+user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+                                ctypes.c_int, ctypes.c_int, wintypes.UINT]
+user32.SystemParametersInfoW.argtypes = [wintypes.UINT, wintypes.UINT, ctypes.c_void_p, wintypes.UINT]
+user32.IsZoomed.argtypes = [wintypes.HWND]
+user32.IsIconic.argtypes = [wintypes.HWND]
+
+
+class SYSTEM_POWER_STATUS(ctypes.Structure):
+    _fields_ = [("ACLineStatus", ctypes.c_ubyte), ("BatteryFlag", ctypes.c_ubyte),
+                ("BatteryLifePercent", ctypes.c_ubyte), ("SystemStatusFlag", ctypes.c_ubyte),
+                ("BatteryLifeTime", wintypes.DWORD), ("BatteryFullLifeTime", wintypes.DWORD)]
+
+
+def on_battery() -> bool:
+    st = SYSTEM_POWER_STATUS()
+    try:
+        if not ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(st)):
+            return False
+    except OSError:
+        return False
+    return st.ACLineStatus == 0  # 0 = bateria, 1 = tomada, 255 = desconhecido
+
+
+def lower_priority() -> None:
+    """Prioridade abaixo do normal: o wallpaper nunca disputa CPU com jogos e apps."""
+    try:
+        k32 = ctypes.windll.kernel32
+        k32.SetPriorityClass(k32.GetCurrentProcess(), 0x4000)  # BELOW_NORMAL_PRIORITY_CLASS
+    except OSError as exc:
+        log.debug("Prioridade nao alterada: %s", exc)
+
+
+def find_desktop_host() -> int:
+    """HWND atras dos icones. Cobre Windows 10, 11 e 11 24H2+."""
+    progman = user32.FindWindowW("Progman", None)
+    if not progman:
+        raise RuntimeError("Explorer nao esta rodando (Progman ausente).")
+    res = ctypes.c_size_t()
+    user32.SendMessageTimeoutW(progman, 0x052C, 0xD, 0x1, 0, 1000, ctypes.byref(res))
+    user32.SendMessageTimeoutW(progman, 0x052C, 0, 0, 0, 1000, ctypes.byref(res))
+    found = []
+
+    def cb(hwnd, _):
+        if user32.FindWindowExW(hwnd, None, "SHELLDLL_DefView", None):
+            w = user32.FindWindowExW(None, hwnd, "WorkerW", None)
+            if w:
+                found.append(w)
+        return True
+
+    user32.EnumWindows(WNDENUMPROC(cb), 0)
+    if found:
+        log.debug("Host: WorkerW (Win10/11 classico) 0x%X", found[0])
+        return found[0]
+    child = user32.FindWindowExW(progman, None, "WorkerW", None)
+    if child:
+        log.debug("Host: WorkerW filho do Progman (Win11 24H2+) 0x%X", child)
+        return child
+    log.warning("WorkerW nao encontrado, usando Progman.")
+    return progman
+
+
+def virtual_origin() -> tuple:
+    return user32.GetSystemMetrics(76), user32.GetSystemMetrics(77)
+
+
+def list_monitors() -> list:
+    mons = []
+
+    def cb(hmon, _hdc, _rect, _lp):
+        mi = MONITORINFOEXW()
+        mi.cbSize = ctypes.sizeof(MONITORINFOEXW)
+        if user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+            r = mi.rcMonitor
+            mons.append({"device": mi.szDevice, "x": r.left, "y": r.top,
+                         "w": r.right - r.left, "h": r.bottom - r.top,
+                         "primary": bool(mi.dwFlags & 1)})
+        return True
+
+    user32.EnumDisplayMonitors(None, None, MONITORENUMPROC(cb), 0)
+    mons.sort(key=lambda m: (not m["primary"], m["x"], m["y"]))
+    return mons
+
+
+def covered_monitor_device(include_maximized: bool):
+    """Monitor coberto pela janela em foco (tela cheia, ou maximizada se pedido)."""
+    hwnd = user32.GetForegroundWindow()
+    if not hwnd or user32.IsIconic(hwnd):
+        return None
+    buf = ctypes.create_unicode_buffer(256)
+    user32.GetClassNameW(hwnd, buf, 256)
+    if buf.value in SHELL_CLASSES:
+        return None
+    rect = wintypes.RECT()
+    if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+        return None
+    mi = MONITORINFOEXW()
+    mi.cbSize = ctypes.sizeof(MONITORINFOEXW)
+    if not user32.GetMonitorInfoW(user32.MonitorFromWindow(hwnd, 2), ctypes.byref(mi)):
+        return None
+    m = mi.rcMonitor
+    if rect.left <= m.left and rect.top <= m.top and rect.right >= m.right and rect.bottom >= m.bottom:
+        return mi.szDevice
+    if include_maximized and user32.IsZoomed(hwnd):
+        return mi.szDevice
+    return None
+
+
+def get_system_wallpaper() -> str:
+    buf = ctypes.create_unicode_buffer(520)
+    user32.SystemParametersInfoW(0x0073, 520, buf, 0)
+    return buf.value
+
+
+def set_system_wallpaper(path: str) -> None:
+    buf = ctypes.create_unicode_buffer(path or "")
+    user32.SystemParametersInfoW(0x0014, 0, buf, 0x03)
+
+
+class MARGINS(ctypes.Structure):
+    _fields_ = [("l", ctypes.c_int), ("r", ctypes.c_int), ("t", ctypes.c_int), ("b", ctypes.c_int)]
+
+
+class ACCENTPOLICY(ctypes.Structure):
+    _fields_ = [("AccentState", ctypes.c_int), ("AccentFlags", ctypes.c_int),
+                ("GradientColor", ctypes.c_uint), ("AnimationId", ctypes.c_int)]
+
+
+class WINCOMPATTRDATA(ctypes.Structure):
+    _fields_ = [("Attribute", ctypes.c_int), ("Data", ctypes.c_void_p), ("SizeOfData", ctypes.c_size_t)]
+
+
+def enable_glass(hwnd: int) -> bool:
+    """Vidro atras da janela: Mica/Acrylic no Win11 22H2+, blur no Win10/11 antigo."""
+    try:
+        dwm = ctypes.WinDLL("dwmapi")
+        on = ctypes.c_int(1)
+        dwm.DwmSetWindowAttribute(wintypes.HWND(hwnd), 20, ctypes.byref(on), 4)  # modo escuro
+        if sys.getwindowsversion().build >= 22621:
+            m = MARGINS(-1, -1, -1, -1)
+            dwm.DwmExtendFrameIntoClientArea(wintypes.HWND(hwnd), ctypes.byref(m))
+            kind = ctypes.c_int(3)  # 3 = Acrylic
+            ok = dwm.DwmSetWindowAttribute(wintypes.HWND(hwnd), 38, ctypes.byref(kind), 4) == 0
+            log.debug("Backdrop Acrylic: %s", ok)
+            return ok
+        accent = ACCENTPOLICY(3, 0, 0, 0)  # 3 = blur behind (leve no Win10)
+        data = WINCOMPATTRDATA(19, ctypes.cast(ctypes.byref(accent), ctypes.c_void_p), ctypes.sizeof(accent))
+        ok = bool(user32.SetWindowCompositionAttribute(wintypes.HWND(hwnd), ctypes.byref(data)))
+        log.debug("Blur behind: %s", ok)
+        return ok
+    except (AttributeError, OSError) as exc:
+        log.warning("Transparencia indisponivel: %s", exc)
+        return False
+
+
+def make_glass(widget, enabled: bool) -> None:
+    if not enabled:
+        return
+    widget.setAttribute(Qt.WA_TranslucentBackground)
+    if not enable_glass(int(widget.winId())):
+        widget.setAttribute(Qt.WA_TranslucentBackground, False)
+        widget.setStyleSheet("QMainWindow, QDialog { background: #070B14; }")
+
+
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+
+
+def autostart_command() -> str:
+    launcher = os.environ.get("SOUZAPAPER_LAUNCHER")
+    if launcher and Path(launcher).is_file():
+        return f'"{launcher}" --minimized'
+    exe = Path(sys.executable)
+    pyw = exe.with_name("pythonw.exe")
+    return f'"{pyw if pyw.exists() else exe}" "{Path(__file__).resolve()}" --minimized'
+
+
+def set_autostart(enabled: bool) -> None:
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
+        if enabled:
+            winreg.SetValueEx(key, APP_NAME, 0, winreg.REG_SZ, autostart_command())
+        else:
+            try:
+                winreg.DeleteValue(key, APP_NAME)
+            except FileNotFoundError:
+                pass
+    log.info("Iniciar com Windows: %s", enabled)
+
+
+def autostart_enabled() -> bool:
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
+            winreg.QueryValueEx(key, APP_NAME)
+        return True
+    except OSError:
+        return False
+
+
+# ======================= Config =======================
+class Config:
+    def __init__(self, path: Path):
+        self.path = path
+        self.data = json.loads(json.dumps(DEFAULT_CONFIG))
+        if path.exists():
+            try:
+                loaded = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    for k in DEFAULT_CONFIG:
+                        want = type(DEFAULT_CONFIG[k])
+                        if k in loaded and isinstance(loaded[k], want) and \
+                                (want is bool or not isinstance(loaded[k], bool)):
+                            self.data[k] = loaded[k]
+            except (OSError, json.JSONDecodeError) as exc:
+                log.error("Config corrompida (%s), usando padroes.", exc)
+        self.data["volume"] = min(max(int(self.data["volume"]), 0), 100)
+        if self.data["fit_mode"] not in FIT_MODES:
+            self.data["fit_mode"] = "fill"
+        before = len(self.data["library"])
+        self.data["library"] = [p for p in dict.fromkeys(self.data["library"])
+                                if Path(p).is_file() and kind_of(p)]
+        if len(self.data["library"]) != before:
+            log.warning("%d item(ns) ausentes removidos da biblioteca.", before - len(self.data["library"]))
+
+    def save(self) -> None:
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.data, indent=2, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(self.path)
+        except OSError as exc:
+            log.error("Falha ao salvar config: %s", exc)
+
+
+# ======================= Wallpaper window =======================
+class CoverView(QWidget):
+    """Desenha o quadro atual (video, GIF ou imagem) preenchendo a tela em qualquer orientacao."""
+
+    def __init__(self, config: Config):
+        super().__init__()
+        self.config = config
+        self.frame = QImage()
+        self.still = False
+        self._cache = None  # (tamanho, modo, imagem ja escalada) para imagens paradas
+        self.setAttribute(Qt.WA_OpaquePaintEvent)
+
+    def set_frame(self, img: QImage, still: bool = False) -> None:
+        self.frame = img
+        self.still = still
+        self._cache = None
+        self.update()
+
+    def clear(self) -> None:
+        self.frame = QImage()
+        self._cache = None
+        self.update()
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        if self.frame.isNull():
+            p.fillRect(self.rect(), Qt.black)
+            return
+        if self.still:
+            key = (self.width(), self.height(), self.config.data["fit_mode"])
+            if self._cache is None or self._cache[0] != key:
+                canvas = QImage(self.size(), QImage.Format_RGB32)
+                canvas.fill(Qt.black)
+                cp = QPainter(canvas)
+                self._draw(cp, smooth=True)
+                cp.end()
+                self._cache = (key, canvas)
+            p.drawImage(0, 0, self._cache[1])
+            return
+        p.fillRect(self.rect(), Qt.black)
+        self._draw(p, smooth=False)  # GIF: escala rapida, troca de quadro constante
+
+    def _draw(self, p: QPainter, smooth: bool) -> None:
+        if smooth:
+            p.setRenderHint(QPainter.SmoothPixmapTransform)
+        W, H = self.width(), self.height()
+        fw, fh = self.frame.width(), self.frame.height()
+        mode = self.config.data["fit_mode"]
+        if mode == "stretch":
+            p.drawImage(self.rect(), self.frame)
+            return
+        scale = max(W / fw, H / fh) if mode == "fill" else min(W / fw, H / fh)
+        dw, dh = int(fw * scale + 0.5), int(fh * scale + 0.5)
+        p.drawImage(QRect((W - dw) // 2, (H - dh) // 2, dw, dh), self.frame)
+
+
+class WallpaperWindow(QWidget):
+    def __init__(self, config: Config):
+        super().__init__(None, Qt.FramelessWindowHint | Qt.Tool | Qt.WindowDoesNotAcceptFocus)
+        self.setAttribute(Qt.WA_NativeWindow)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setStyleSheet("background:black;")
+        self.config = config
+        self.stack = QStackedLayout(self)
+        self.stack.setContentsMargins(0, 0, 0, 0)
+        self.view = CoverView(config)
+        self.stack.addWidget(self.view)
+        self.audio = QAudioOutput(self)
+        self.player = QMediaPlayer(self)
+        self.player.setAudioOutput(self.audio)
+        self.player.setLoops(QMediaPlayer.Loops.Infinite)
+        self.player.errorOccurred.connect(lambda _e, s: log.error("Erro de video: %s", s))
+        # Video desenhado pela GPU (sem copiar cada quadro para a CPU).
+        self.video = None
+        self.sink = None
+        if HAS_VIDEO_WIDGET:
+            self.video = QVideoWidget()
+            self.video.setStyleSheet("background:black;")
+            self.stack.addWidget(self.video)
+            self.player.setVideoOutput(self.video)
+        else:
+            self.sink = QVideoSink(self)
+            self.sink.videoFrameChanged.connect(self._on_video_frame)
+            self.player.setVideoSink(self.sink)
+        self.web = None
+        self.movie = None
+        self.kind = None
+        self.path = None
+        self.paused = False
+        self.apply_settings()
+
+    def attach(self, host: int, x: int, y: int, w: int, h: int) -> None:
+        self.show()
+        hwnd = int(self.winId())
+        user32.SetParent(hwnd, host)
+        user32.SetWindowPos(hwnd, None, x, y, w, h, 0x0004 | 0x0010 | 0x0040)
+        log.info("Janela anexada em %d,%d %dx%d (%s)", x, y, w, h, "em pe" if h > w else "deitado")
+
+    def apply_settings(self) -> None:
+        self.audio.setVolume(self.config.data["volume"] / 100)
+        self.audio.setMuted(self.config.data["muted"])
+        if self.web is not None:
+            self.web.page().setAudioMuted(self.config.data["muted"])
+        if self.video is not None:
+            self.video.setAspectRatioMode(FIT_QT[self.config.data["fit_mode"]])
+        self.view._cache = None
+        self.view.update()
+
+    def _ensure_web(self) -> bool:
+        if self.web is None and load_web():
+            self.web = QWebEngineView()
+            self.web.page().setBackgroundColor(Qt.black)
+            self.web.page().setAudioMuted(self.config.data["muted"])
+            self.stack.addWidget(self.web)
+        return self.web is not None
+
+    def _on_video_frame(self, frame) -> None:
+        if self.kind == "video" and frame.isValid():
+            img = frame.toImage()
+            if not img.isNull():
+                self.view.set_frame(img)
+
+    def _on_movie_frame(self, _n: int) -> None:
+        if self.movie is not None:
+            self.view.set_frame(self.movie.currentImage())
+
+    def load(self, path: str) -> bool:
+        kind = kind_of(path)
+        if not kind or not Path(path).is_file():
+            log.error("Arquivo invalido: %s", path)
+            return False
+        self.unload()
+        if kind == "html" and not self._ensure_web():
+            log.error("Motor web indisponivel para: %s", path)
+            return False
+        if kind == "video":
+            self.kind = "video"
+            self.stack.setCurrentWidget(self.video if self.video is not None else self.view)
+            self.player.setSource(QUrl.fromLocalFile(path))
+            self.player.play()
+        elif kind == "image" and Path(path).suffix.lower() == ".gif":
+            movie = QMovie(path)
+            if not movie.isValid():
+                log.error("GIF ilegivel: %s", path)
+                return False
+            self.movie = movie
+            self.kind = "gif"
+            movie.frameChanged.connect(self._on_movie_frame)
+            self.stack.setCurrentWidget(self.view)
+            movie.start()
+        elif kind == "image":
+            img = QImage(path)
+            if img.isNull():
+                log.error("Imagem ilegivel: %s", path)
+                return False
+            self.kind = "image"
+            self.stack.setCurrentWidget(self.view)
+            self.view.set_frame(img, still=True)
+        else:
+            self.kind = "html"
+            self.stack.setCurrentWidget(self.web)
+            self.web.setVisible(True)
+            self.web.load(QUrl.fromLocalFile(path))
+        self.path, self.paused = path, False
+        log.info("Carregado (%s): %s", self.kind, path)
+        return True
+
+    def unload(self) -> None:
+        self.kind = None
+        self.player.stop()
+        self.player.setSource(QUrl())
+        if self.movie is not None:
+            self.movie.stop()
+            self.movie.deleteLater()
+            self.movie = None
+        if self.web is not None:
+            self.web.setUrl(QUrl("about:blank"))
+        self.view.clear()
+        self.path = None
+        self.paused = False
+
+    def set_paused(self, paused: bool) -> None:
+        if paused == self.paused or self.kind is None:
+            return
+        self.paused = paused
+        if self.kind == "video":
+            self.player.pause() if paused else self.player.play()
+        elif self.kind == "gif" and self.movie is not None:
+            self.movie.setPaused(paused)
+        elif self.kind == "html":
+            page = self.web.page()
+            if paused:
+                self.web.setVisible(False)
+                page.setLifecycleState(QWebEnginePage.LifecycleState.Frozen)
+            else:
+                page.setLifecycleState(QWebEnginePage.LifecycleState.Active)
+                self.web.setVisible(True)
+        log.debug("%s pausado=%s", self.path, paused)
+
+
+# ======================= Manager =======================
+class WallpaperManager(QObject):
+    changed = Signal()
+
+    def __init__(self, config: Config):
+        super().__init__()
+        self.config = config
+        self.windows = {}
+        self.monitors = []
+        self.host = None
+        self.manual_pause = False
+        self.battery_paused = False
+        self.original_wallpaper = get_system_wallpaper()
+        self._ticks = 0
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.tick)
+
+    def start(self) -> None:
+        try:
+            self.rebuild()
+        except RuntimeError as exc:
+            log.error("%s - tentando de novo em 1s.", exc)
+        self.timer.start(1000)
+
+    def _destroy_all(self) -> None:
+        for w in self.windows.values():
+            w.unload()
+            w.close()
+            w.deleteLater()
+        self.windows.clear()
+
+    def rebuild(self) -> None:
+        self._destroy_all()
+        self.monitors = list_monitors()
+        self.host = find_desktop_host()
+        for m in self.monitors:
+            path = self.config.data["assignments"].get(m["device"])
+            if path:
+                self._create(m, path)
+        log.info("%d monitor(es), %d wallpaper(s) ativo(s).", len(self.monitors), len(self.windows))
+        self.changed.emit()
+
+    def _create(self, mon: dict, path: str) -> bool:
+        w = WallpaperWindow(self.config)
+        if not w.load(path):
+            w.deleteLater()
+            return False
+        vx, vy = virtual_origin()
+        w.attach(self.host, mon["x"] - vx, mon["y"] - vy, mon["w"], mon["h"])
+        w.set_paused(self.manual_pause or self.battery_paused)
+        self.windows[mon["device"]] = w
+        return True
+
+    def apply(self, device, path: str) -> bool:
+        targets = [m for m in self.monitors if device is None or m["device"] == device]
+        ok = False
+        for m in targets:
+            dev = m["device"]
+            if dev in self.windows:
+                done = self.windows[dev].load(path)
+                if done:  # load() recomeca tocando: respeita a pausa atual
+                    self.windows[dev].set_paused(self.manual_pause or self.battery_paused)
+            else:
+                done = self.host is not None and self._create(m, path)
+            if done:
+                self.config.data["assignments"][dev] = path
+                ok = True
+        self.config.save()
+        self.changed.emit()
+        return ok
+
+    def clear(self, device: str) -> None:
+        self.config.data["assignments"].pop(device, None)
+        w = self.windows.pop(device, None)
+        if w:
+            w.unload()
+            w.close()
+            w.deleteLater()
+        set_system_wallpaper(self.original_wallpaper)
+        self.config.save()
+        self.changed.emit()
+
+    def clear_path(self, path: str) -> None:
+        for dev, p in list(self.config.data["assignments"].items()):
+            if p == path:
+                self.clear(dev)
+
+    def apply_settings(self) -> None:
+        for w in self.windows.values():
+            w.apply_settings()
+
+    def set_manual_pause(self, paused: bool) -> None:
+        self.manual_pause = paused
+        self.tick()
+
+    def tick(self) -> None:
+        self._ticks += 1
+        try:
+            if self.host is None or not user32.IsWindow(self.host):
+                log.warning("Area de trabalho recriada (Explorer reiniciou). Reanexando.")
+                self.rebuild()
+                return
+            if self._ticks % 5 == 0 and list_monitors() != self.monitors:
+                log.info("Mudanca de monitores detectada.")
+                self.rebuild()
+                return
+        except RuntimeError as exc:
+            log.debug("Aguardando Explorer: %s", exc)
+            self.host = None
+            return
+        if not self.windows:
+            return
+        d = self.config.data
+        if self._ticks % 10 == 1:  # energia muda devagar: confere a cada 10 s
+            self.battery_paused = d["pause_on_battery"] and on_battery()
+        fs_dev = covered_monitor_device(d["pause_on_maximized"]) if d["pause_on_fullscreen"] else None
+        for dev, w in self.windows.items():
+            w.set_paused(self.manual_pause or self.battery_paused or dev == fs_dev)
+
+    def shutdown(self) -> None:
+        self.timer.stop()
+        self._destroy_all()
+        set_system_wallpaper(self.original_wallpaper)
+        log.info("Wallpapers parados, wallpaper do sistema restaurado.")
+
+
+# ======================= Thumbnails =======================
+def thumb_path(path: str) -> Path:
+    try:
+        mt = os.path.getmtime(path)
+    except OSError:
+        mt = 0
+    return THUMB_DIR / (hashlib.sha1(f"{path}|{mt}".encode()).hexdigest() + ".png")
+
+
+def save_thumb(img: QImage, dest: Path) -> None:
+    THUMB_DIR.mkdir(parents=True, exist_ok=True)
+    s = img.scaled(320, 180, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+    s.copy((s.width() - 320) // 2, (s.height() - 180) // 2, 320, 180).save(str(dest), "PNG")
+
+
+def rounded(pm: QPixmap, radius: int = 18) -> QPixmap:
+    out = QPixmap(pm.size())
+    out.fill(Qt.transparent)
+    p = QPainter(out)
+    p.setRenderHint(QPainter.Antialiasing)
+    path = QPainterPath()
+    path.addRoundedRect(0, 0, pm.width(), pm.height(), radius, radius)
+    p.setClipPath(path)
+    p.drawPixmap(0, 0, pm)
+    p.end()
+    return out
+
+
+def placeholder_pixmap(text: str) -> QPixmap:
+    pm = QPixmap(320, 180)
+    g = QLinearGradient(0, 0, 320, 180)
+    g.setColorAt(0, QColor("#0A1A40"))
+    g.setColorAt(1, QColor("#0D3A8A"))
+    p = QPainter(pm)
+    p.fillRect(pm.rect(), g)
+    p.setPen(QColor(255, 255, 255, 190))
+    p.setFont(QFont("Segoe UI", 20, QFont.Bold))
+    p.drawText(pm.rect(), Qt.AlignCenter, text)
+    p.end()
+    return rounded(pm)
+
+
+class Thumbnailer(QObject):
+    ready = Signal(str)
+
+    def __init__(self):
+        super().__init__()
+        self.queue = []
+        self.current = None
+        self.frames = 0
+        self.player = QMediaPlayer(self)
+        self.sink = QVideoSink(self)
+        self.player.setVideoSink(self.sink)
+        self.sink.videoFrameChanged.connect(self._on_frame)
+        self.player.errorOccurred.connect(lambda *_: self._finish(None))
+        self.timeout = QTimer(self, singleShot=True, interval=8000)
+        self.timeout.timeout.connect(lambda: self._finish(None))
+
+    def request(self, path: str) -> None:
+        dest = thumb_path(path)
+        if dest.exists():
+            self.ready.emit(path)
+            return
+        kind = kind_of(path)
+        if kind == "image":
+            img = QImage(path)
+            if not img.isNull():
+                try:
+                    save_thumb(img, dest)
+                except OSError as exc:
+                    log.warning("Thumb falhou: %s", exc)
+            self.ready.emit(path)
+        elif kind == "video":
+            if path not in self.queue and path != self.current:
+                self.queue.append(path)
+            self._next()
+        else:
+            self.ready.emit(path)
+
+    def _next(self) -> None:
+        if self.current or not self.queue:
+            return
+        self.current = self.queue.pop(0)
+        self.frames = 0
+        self.player.setSource(QUrl.fromLocalFile(self.current))
+        self.player.play()
+        self.timeout.start()
+
+    def _on_frame(self, frame) -> None:
+        if not self.current:
+            return
+        self.frames += 1
+        if self.frames < 15 and self.player.position() < 1000:
+            return
+        img = frame.toImage()
+        if not img.isNull():
+            self._finish(img)
+
+    def _finish(self, img) -> None:
+        if not self.current:
+            return
+        path, self.current = self.current, None
+        self.timeout.stop()
+        self.player.stop()
+        self.player.setSource(QUrl())
+        if img is not None:
+            try:
+                save_thumb(img, thumb_path(path))
+            except OSError as exc:
+                log.warning("Thumb de video falhou: %s", exc)
+        else:
+            log.warning("Sem miniatura para: %s", path)
+        self.ready.emit(path)
+        QTimer.singleShot(0, self._next)
+
+
+# ======================= UI =======================
+STYLE = """
+* { font-family: 'Segoe UI Variable Display', 'Segoe UI'; font-size: 13px; color: #E8EEFA; }
+QMainWindow, QWidget#page, QDialog { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #070B14, stop:1 #04060C); }
+QFrame#sidebar { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #0A1226, stop:1 #05080F);
+                 border-right: 1px solid rgba(56,140,255,0.10); }
+QLabel#brandSub { color: #4D8DFF; font-size: 11px; font-weight: 800; letter-spacing: 2px; }
+QLabel#logo { font-size: 20px; font-weight: 900; font-style: italic; padding: 0;
+              color: #FFFFFF; }
+QLabel#h1 { font-size: 26px; font-weight: 800; letter-spacing: -0.5px; }
+QLabel#muted { color: #7C8AA8; }
+QLabel#error { color: #FF7A8A; }
+QLabel#okmsg { color: #6EE7A8; }
+QLabel#mid { font-family: 'Cascadia Mono', Consolas; font-size: 22px; font-weight: 700; color: #7FB2FF; }
+QLabel#chip { background: rgba(56,140,255,0.14); color: #7FB2FF; border-radius: 10px; padding: 3px 10px; font-size: 12px; font-weight: 600; }
+QFrame#hero { border-radius: 18px; background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0A2A8A, stop:0.6 #1E6BFF, stop:1 #00B4FF); }
+QFrame#hero QLabel { background: transparent; color: white; }
+QLabel#heroTitle { font-size: 22px; font-weight: 800; }
+QPushButton { background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.08);
+              border-radius: 10px; padding: 9px 16px; font-weight: 600; }
+QPushButton:hover { background: rgba(255,255,255,0.11); border-color: rgba(56,140,255,0.45); }
+QPushButton:pressed { background: rgba(255,255,255,0.04); }
+QPushButton#primary { border: none; color: white; padding: 11px 18px;
+                      background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #1E6BFF, stop:1 #00B4FF); }
+QPushButton#primary:hover { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #4D8DFF, stop:1 #38CFFF); }
+QPushButton#primary:disabled { background: #1A2440; color: #5E6B85; }
+QPushButton#nav { background: transparent; border: none; text-align: left; padding: 12px 16px;
+                  margin: 2px 12px; border-radius: 10px; color: #9AA8C6; font-size: 14px; }
+QPushButton#nav:hover { background: rgba(255,255,255,0.05); color: #fff; }
+QPushButton#nav:checked { background: rgba(30,107,255,0.22); color: #fff; }
+QFrame#card { background: rgba(255,255,255,0.035); border: 1px solid rgba(255,255,255,0.07); border-radius: 16px; }
+QListWidget { background: transparent; border: none; outline: none; }
+QListWidget::item { border-radius: 14px; padding: 8px; color: #D6E0F5; }
+QListWidget::item:hover { background: rgba(255,255,255,0.05); }
+QListWidget::item:selected { background: rgba(30,107,255,0.25); color: white; }
+QLineEdit, QComboBox, QPlainTextEdit { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.09);
+                                       border-radius: 10px; padding: 8px 12px; selection-background-color: #1E6BFF; }
+QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus { border-color: #1E6BFF; }
+QComboBox::drop-down { border: none; width: 26px; }
+QComboBox QAbstractItemView { background: #0D1628; border: 1px solid #1C2C52; selection-background-color: #1E6BFF; outline: none; }
+QPlainTextEdit { font-family: 'Cascadia Mono', Consolas; }
+QSlider::groove:horizontal { height: 6px; background: rgba(255,255,255,0.08); border-radius: 3px; }
+QSlider::sub-page:horizontal { border-radius: 3px; background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #1E6BFF, stop:1 #00B4FF); }
+QSlider::handle:horizontal { background: white; width: 16px; height: 16px; margin: -5px 0; border-radius: 8px; }
+QCheckBox { spacing: 10px; }
+QCheckBox::indicator { width: 20px; height: 20px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.18); background: rgba(255,255,255,0.04); }
+QCheckBox::indicator:checked { border: none; background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #1E6BFF, stop:1 #00B4FF); }
+QScrollBar:vertical { background: transparent; width: 10px; margin: 4px; }
+QScrollBar::handle:vertical { background: rgba(255,255,255,0.12); border-radius: 3px; min-height: 40px; }
+QScrollBar::handle:vertical:hover { background: rgba(56,140,255,0.5); }
+QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page { height: 0; background: none; }
+QStatusBar { background: #04060C; color: #7C8AA8; }
+QToolTip { background: #0D1628; color: #E8EEFA; border: 1px solid #1C2C52; padding: 6px; border-radius: 6px; }
+QMenu { background: #0D1628; border: 1px solid #1C2C52; border-radius: 10px; padding: 6px; }
+QMenu::item { padding: 8px 18px; border-radius: 6px; }
+QMenu::item:selected { background: #1E6BFF; }
+"""
+
+
+GLASS_STYLE = """
+QMainWindow, QDialog { background: rgba(5, 9, 20, 150); }
+QWidget#page { background: transparent; }
+QFrame#sidebar { background: rgba(4, 8, 22, 120); border-right: 1px solid rgba(56,140,255,0.18); }
+QFrame#card { background: rgba(14, 24, 48, 110); border: 1px solid rgba(120,170,255,0.16); }
+QStatusBar { background: transparent; }
+QLineEdit, QComboBox, QPlainTextEdit { background: rgba(10, 20, 44, 140); }
+"""
+
+
+class BannerLabel(QWidget):
+    """Banner da Souza Store, preenchendo a area com cantos arredondados."""
+
+    def __init__(self, height: int = 150, radius: int = 18):
+        super().__init__()
+        pm = QPixmap(str(ASSETS / "banner.jpg"))
+        # recorta a faixa do texto "SOUZA STORE" para caber em banners baixos
+        self.pm = pm.copy(0, int(pm.height() * 0.25), pm.width(), int(pm.height() * 0.50)) if not pm.isNull() else pm
+        self.radius = radius
+        self.setFixedHeight(height)
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        path = QPainterPath()
+        path.addRoundedRect(0, 0, self.width(), self.height(), self.radius, self.radius)
+        p.setClipPath(path)
+        if self.pm.isNull():
+            p.fillRect(self.rect(), QColor("#0A1A40"))
+            return
+        scaled = self.pm.scaled(self.size(), Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+        p.drawPixmap((self.width() - scaled.width()) // 2, (self.height() - scaled.height()) // 2, scaled)
+
+
+def brand_header() -> QWidget:
+    w = QWidget()
+    h = QHBoxLayout(w)
+    h.setContentsMargins(18, 20, 12, 16)
+    h.setSpacing(10)
+    logo = QLabel()
+    pm = QPixmap(str(ASSETS / "logo.png"))
+    if not pm.isNull():
+        logo.setPixmap(pm.scaled(42, 42, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+    h.addWidget(logo)
+    col = QVBoxLayout()
+    col.setSpacing(0)
+    col.addWidget(QLabel("SouzaPaper", objectName="logo"))
+    col.addWidget(QLabel("by SOUZA STORE", objectName="brandSub"))
+    h.addLayout(col, 1)
+    return w
+
+
+class ActivationDialog(QDialog):
+    checked = Signal(object, object)
+
+    def __init__(self, licensing: Licensing, reason: str = ""):
+        super().__init__(None, Qt.Dialog | Qt.WindowCloseButtonHint)
+        self.licensing = licensing
+        self.info = None
+        self.setWindowTitle(f"{APP_NAME} - Ativação")
+        self.setWindowIcon(app_icon())
+        self.setFixedWidth(520)
+        make_glass(self, glass_enabled())
+        v = QVBoxLayout(self)
+        v.setContentsMargins(28, 24, 28, 24)
+        v.setSpacing(10)
+        v.addWidget(BannerLabel(150, 14))
+        v.addSpacing(8)
+        v.addWidget(QLabel("Ative sua cópia", objectName="h1"))
+        v.addWidget(QLabel("Envie o ID da máquina abaixo para a Souza Store e cole aqui a key que receber.",
+                           objectName="muted", wordWrap=True))
+        card = QFrame(objectName="card")
+        ch = QHBoxLayout(card)
+        ch.setContentsMargins(16, 12, 16, 12)
+        col = QVBoxLayout()
+        col.addWidget(QLabel("ID DA MÁQUINA", objectName="muted"))
+        col.addWidget(QLabel(licensing.mid, objectName="mid", textInteractionFlags=Qt.TextSelectableByMouse))
+        ch.addLayout(col, 1)
+        copy = QPushButton("Copiar")
+        copy.clicked.connect(self.copy_mid)
+        ch.addWidget(copy)
+        v.addWidget(card)
+        v.addWidget(QLabel("Key de ativação"))
+        self.key_edit = QPlainTextEdit(placeholderText="SOUZA-XXXXXXXX-XXXXXXXX-...")
+        self.key_edit.setFixedHeight(96)
+        v.addWidget(self.key_edit)
+        self.status = QLabel(reason, objectName="error", wordWrap=True)
+        v.addWidget(self.status)
+        row = QHBoxLayout()
+        exit_btn = QPushButton("Sair")
+        exit_btn.clicked.connect(self.reject)
+        self.activate_btn = QPushButton("Ativar", objectName="primary")
+        self.activate_btn.clicked.connect(self.activate)
+        row.addWidget(exit_btn)
+        row.addStretch(1)
+        row.addWidget(self.activate_btn)
+        v.addLayout(row)
+        self.checked.connect(self._on_checked)
+
+    def copy_mid(self) -> None:
+        QApplication.clipboard().setText(self.licensing.mid)
+        self.status.setObjectName("okmsg")
+        self.status.setStyleSheet("")
+        self.status.setText("ID copiado.")
+        self.status.style().polish(self.status)
+
+    def _set_status(self, text: str, ok: bool) -> None:
+        self.status.setObjectName("okmsg" if ok else "error")
+        self.status.style().unpolish(self.status)
+        self.status.style().polish(self.status)
+        self.status.setText(text)
+
+    def activate(self) -> None:
+        key = "".join(self.key_edit.toPlainText().split())
+        if not key:
+            self._set_status("Cole a key primeiro.", False)
+            return
+        self.activate_btn.setEnabled(False)
+        self._set_status("Verificando...", True)
+        self.licensing.validate_async(key, lambda info, err: self.checked.emit(info, err))
+
+    def _on_checked(self, info, err) -> None:
+        self.activate_btn.setEnabled(True)
+        if err:
+            self._set_status(err, False)
+            log.warning("Ativacao recusada: %s", err)
+            return
+        self.licensing.save(info.key)
+        self.info = info
+        log.info("Ativado. Key %s, validade %s.", info.key_id, info.expiry_text)
+        self.accept()
+
+
+def glass_enabled() -> bool:
+    try:
+        return bool(json.loads(CONFIG_PATH.read_text(encoding="utf-8")).get("transparency", True))
+    except (OSError, ValueError):
+        return True
+
+
+def ensure_license(licensing: Licensing, reason: str = "") -> LicenseInfo | None:
+    if not reason:
+        key = licensing.saved_key()
+        if key:
+            try:
+                info = licensing.validate(key)
+                log.info("Licenca ok (%s, %s).", info.key_id, info.expiry_text)
+                return info
+            except LicenseError as exc:
+                reason = str(exc)
+                log.warning("Licenca salva recusada: %s", exc)
+                licensing.remove()
+    dlg = ActivationDialog(licensing, reason)
+    return dlg.info if dlg.exec() == QDialog.Accepted else None
+
+
+
+# ======================= Galeria online =======================
+def human_size(n: int) -> str:
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+    return f"{n:.1f} GB"
+
+
+def is_thumb_name(name: str) -> bool:
+    return ".thumb." in name.lower()
+
+
+class GalleryPage(QWidget):
+    """Wallpapers publicados pela Souza Store (catalog.json num repositorio publico do GitHub)."""
+
+    def __init__(self, main: "MainWindow"):
+        super().__init__(objectName="page")
+        self.main = main
+        self.net = QNetworkAccessManager(self)
+        self.entries = {}       # id -> entrada do catalogo
+        self.items = {}         # id -> QListWidgetItem
+        self.downloading = {}   # id -> QNetworkReply
+        self.thumb_reqs = set()
+        self.loaded_once = False
+        self.fetching = False
+        self.admin = AdminStore(ADMIN_PATH)
+        self.publisher = GalleryPublisher(GALLERY_OWNER, GALLERY_REPO, GALLERY_BRANCH, self.admin, USER_AGENT, self)
+        self.publisher.progress.connect(self._on_publish_progress)
+        self.publisher.status.connect(self.status_text)
+        self.publisher.finished.connect(self._on_published)
+        # o painel de todo mundo busca wallpapers novos sozinho
+        self.auto_timer = QTimer(self, interval=GALLERY_REFRESH_MS)
+        self.auto_timer.timeout.connect(lambda: self.refresh(silent=True))
+        self.auto_timer.start()
+
+        v = QVBoxLayout(self)
+        v.setContentsMargins(24, 20, 24, 16)
+        top = QHBoxLayout()
+        top.addWidget(QLabel("Galeria Souza Store", objectName="h1"))
+        top.addStretch(1)
+        self.search = QLineEdit(placeholderText="Buscar na galeria...")
+        self.search.setFixedWidth(240)
+        self.search.textChanged.connect(self.filter_items)
+        top.addWidget(self.search)
+        self.refresh_btn = QPushButton("⟳  Atualizar")
+        self.refresh_btn.clicked.connect(lambda: self.refresh())
+        top.addWidget(self.refresh_btn)
+        self.add_btn = QPushButton("＋  Adicionar", objectName="primary")
+        self.add_btn.setToolTip("Publica wallpapers na galeria de todos os usuários")
+        self.add_btn.clicked.connect(self.publish_files)
+        top.addWidget(self.add_btn)
+        v.addLayout(top)
+        self.status = QLabel("Wallpapers novos aparecem aqui assim que forem lançados.", objectName="muted")
+        self.status.setWordWrap(True)
+        v.addWidget(self.status)
+
+        body = QHBoxLayout()
+        self.grid = QListWidget()
+        self.grid.setViewMode(QListView.IconMode)
+        self.grid.setIconSize(QSize(240, 135))
+        self.grid.setGridSize(QSize(262, 180))
+        self.grid.setResizeMode(QListView.Adjust)
+        self.grid.setMovement(QListView.Static)
+        self.grid.setUniformItemSizes(True)
+        self.grid.setWordWrap(True)
+        self.grid.currentItemChanged.connect(lambda *_: self.update_detail())
+        self.grid.itemDoubleClicked.connect(lambda *_: self.download_selected(True))
+        body.addWidget(self.grid, 1)
+
+        card = QFrame(objectName="card")
+        card.setFixedWidth(330)
+        cv = QVBoxLayout(card)
+        cv.setContentsMargins(14, 14, 14, 14)
+        self.preview = QLabel(alignment=Qt.AlignCenter)
+        self.preview.setFixedSize(300, 169)
+        self.d_name = QLabel("Nenhum selecionado", wordWrap=True)
+        self.d_name.setStyleSheet("font-size:17px; font-weight:700;")
+        self.d_info = QLabel("", objectName="muted", wordWrap=True)
+        self.progress = QProgressBar()
+        self.progress.setTextVisible(True)
+        self.progress.hide()
+        self.apply_btn = QPushButton("Baixar e aplicar", objectName="primary")
+        self.apply_btn.clicked.connect(lambda: self.download_selected(True))
+        self.dl_btn = QPushButton("Só baixar para a biblioteca")
+        self.dl_btn.clicked.connect(lambda: self.download_selected(False))
+        self.del_btn = QPushButton("Remover da galeria (todos)")
+        self.del_btn.clicked.connect(self.unpublish_selected)
+        for w in (self.preview, self.d_name, self.d_info, self.progress, self.apply_btn, self.dl_btn, self.del_btn):
+            cv.addWidget(w)
+        cv.addStretch(1)
+        body.addWidget(card)
+        v.addLayout(body, 1)
+        self.sync_admin()
+
+    def status_text(self, text: str) -> None:
+        self.status.setText(text)
+
+    # ---------- admin ----------
+    @property
+    def is_admin(self) -> bool:
+        return bool(self.admin.token())
+
+    def sync_admin(self) -> None:
+        self.add_btn.setVisible(self.is_admin)
+        self.update_detail()
+
+    def publish_files(self) -> None:
+        if not self.is_admin:
+            return
+        if self.publisher.busy or getattr(self, "_waiting", None):
+            QMessageBox.information(self, APP_NAME, "Espere o envio atual terminar.")
+            return
+        exts = " ".join(f"*{e}" for e in sorted(VIDEO_EXT | IMAGE_EXT))
+        files, _ = QFileDialog.getOpenFileNames(self, "Adicionar à galeria de todos", "", f"Wallpapers ({exts})")
+        files = [str(Path(f).resolve()) for f in files if kind_of(f) in ("video", "image")]
+        if not files:
+            return
+        self.pending = files
+        self._waiting = set(files)
+        self.add_btn.setEnabled(False)
+        self.status.setText(f"Gerando miniaturas de {len(files)} wallpaper(s)...")
+        self.main.thumbs.ready.connect(self._thumb_for_publish)
+        for f in files:
+            self.main.thumbs.request(f)
+
+    def _thumb_for_publish(self, path: str) -> None:
+        if path not in self._waiting:
+            return
+        self._waiting.discard(path)
+        if self._waiting:
+            return
+        self._waiting = None
+        self.main.thumbs.ready.disconnect(self._thumb_for_publish)
+        thumbs = {f: str(thumb_path(f)) for f in self.pending
+                  if kind_of(f) == "video" and thumb_path(f).exists()}
+        self.progress.setMaximum(0)
+        self.progress.show()
+        self.publisher.publish(self.pending, thumbs)
+
+    def _on_publish_progress(self, sent: int, total: int) -> None:
+        self.progress.show()
+        self.progress.setMaximum(total if total > 0 else 0)
+        self.progress.setValue(sent)
+        self.progress.setFormat(f"Enviando {human_size(sent)} de {human_size(total)}" if total > 0 else "Enviando...")
+
+    def _on_published(self, ok: bool, msg: str) -> None:
+        self.add_btn.setEnabled(True)
+        self.progress.hide()
+        self.status.setText(msg)
+        if ok:
+            self.main.statusBar().showMessage("Galeria atualizada para todo mundo.", 5000)
+        else:
+            QMessageBox.warning(self, APP_NAME, msg)
+        # o raw.githubusercontent.com demora ate ~5 min para refletir; a API ja ve na hora
+        self.refresh(silent=True)
+        self.update_detail()
+
+    def unpublish_selected(self) -> None:
+        item = self.grid.currentItem()
+        if not item or not self.is_admin:
+            return
+        wid = item.data(Qt.UserRole)
+        title = self.entries[wid].get("title", wid)
+        if QMessageBox.question(self, APP_NAME, f"Remover \"{title}\" da galeria de TODOS os usuários?") != QMessageBox.Yes:
+            return
+        self.publisher.unpublish(wid)
+
+    # ---------- network ----------
+    def _request(self, url: str) -> QNetworkRequest:
+        req = QNetworkRequest(QUrl(url))
+        req.setRawHeader(b"User-Agent", USER_AGENT)
+        req.setAttribute(QNetworkRequest.RedirectPolicyAttribute,
+                         QNetworkRequest.NoLessSafeRedirectPolicy)
+        req.setTransferTimeout(30000)
+        return req
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if not self.loaded_once:
+            self.loaded_once = True
+            self.refresh()
+
+    def refresh(self, silent: bool = False) -> None:
+        if self.fetching:
+            return
+        self.fetching = True
+        self.refresh_btn.setEnabled(False)
+        if not silent:
+            self.status.setText("Buscando wallpapers...")
+        if self.is_admin:
+            # admin le pela API (sem o atraso de cache do raw), ja que acabou de publicar
+            url = (f"https://api.github.com/repos/{GALLERY_OWNER}/{GALLERY_REPO}/contents/catalog.json"
+                   f"?ref={GALLERY_BRANCH}")
+            req = self._request(url)
+            req.setRawHeader(b"Accept", b"application/vnd.github.raw+json")
+            req.setRawHeader(b"Authorization", f"Bearer {self.admin.token()}".encode())
+        else:
+            req = self._request(f"{GALLERY_RAW}/catalog.json")
+        req.setAttribute(QNetworkRequest.CacheLoadControlAttribute, QNetworkRequest.AlwaysNetwork)
+        reply = self.net.get(req)
+        reply.finished.connect(lambda: self._on_catalog(reply))
+
+    def _on_catalog(self, reply: QNetworkReply) -> None:
+        self.fetching = False
+        self.refresh_btn.setEnabled(True)
+        data = bytes(reply.readAll())
+        code = reply.attribute(QNetworkRequest.HttpStatusCodeAttribute)
+        err = reply.error()
+        reply.deleteLater()
+        walls = None
+        if err == QNetworkReply.NoError and code == 200:
+            try:
+                walls = [w for w in json.loads(data.decode("utf-8")).get("wallpapers", [])
+                         if isinstance(w, dict) and w.get("id") and w.get("file")]
+                GALLERY_CACHE.parent.mkdir(parents=True, exist_ok=True)
+                GALLERY_CACHE.write_text(json.dumps(walls), encoding="utf-8")
+            except (ValueError, OSError, AttributeError) as exc:
+                log.error("Catalogo invalido: %s", exc)
+                walls = None
+        else:
+            log.warning("Galeria indisponivel (HTTP %s, erro %s)", code, err)
+        if walls is None:
+            try:
+                walls = json.loads(GALLERY_CACHE.read_text(encoding="utf-8"))
+                self.status.setText("Sem conexão com a galeria — mostrando a última lista salva.")
+            except (OSError, ValueError):
+                self.status.setText("Não foi possível abrir a galeria. Verifique a internet e clique em Atualizar.")
+                return
+        self._populate(walls)
+
+    def _populate(self, walls: list) -> None:
+        current = self.grid.currentItem().data(Qt.UserRole) if self.grid.currentItem() else None
+        new_entries = {w["id"]: w for w in walls if kind_of(w["file"])}
+        if new_entries == self.entries and self.items:
+            self._notify_new()
+            return  # nada mudou: nao redesenha a grade
+        self.entries = new_entries
+        self.grid.clear()
+        self.items.clear()
+        for wid, w in self.entries.items():
+            item = QListWidgetItem(QIcon(placeholder_pixmap("VÍDEO" if w.get("kind") == "video" else "...")),
+                                   w.get("title", wid))
+            item.setData(Qt.UserRole, wid)
+            self.grid.addItem(item)
+            self.items[wid] = item
+            self._mark(wid)
+            self._load_thumb(wid)
+        n = len(self.entries)
+        self.status.setText(f"{n} wallpaper(s) disponíveis." if n else "Nenhum wallpaper publicado ainda.")
+        if current in self.items:
+            self.grid.setCurrentItem(self.items[current])
+        elif n:
+            self.grid.setCurrentRow(0)
+        self.filter_items(self.search.text())
+        self._notify_new()
+
+    def _notify_new(self) -> None:
+        """Avisa na bandeja quando a Souza Store publicou wallpapers novos."""
+        seen = set(self.main.config.data["gallery_seen"])
+        names = set(self.entries)
+        new = names - seen
+        if seen and new and not self.main.isVisible():
+            self.main.tray.showMessage(APP_NAME, f"{len(new)} wallpaper(s) novo(s) na galeria!",
+                                       QSystemTrayIcon.Information, 5000)
+        if names != seen:
+            self.main.config.data["gallery_seen"] = sorted(names)
+            self.main.config.save()
+
+    def _thumb_file(self, wid: str) -> Path:
+        w = self.entries[wid]
+        tag = hashlib.sha1(f"{w.get('thumb')}|{w.get('sha256', '')}".encode()).hexdigest()[:16]
+        return THUMB_DIR / f"g_{tag}.png"
+
+    def _load_thumb(self, wid: str) -> None:
+        rel = self.entries[wid].get("thumb")
+        if not rel:
+            return
+        tf = self._thumb_file(wid)
+        if tf.exists():
+            self._set_thumb(wid, tf)
+            return
+        if tf in self.thumb_reqs:
+            return
+        self.thumb_reqs.add(tf)
+        reply = self.net.get(self._request(f"{GALLERY_RAW}/{quote(rel)}"))
+        reply.finished.connect(lambda: self._on_thumb(wid, reply, tf))
+
+    def _on_thumb(self, wid: str, reply: QNetworkReply, tf: Path) -> None:
+        self.thumb_reqs.discard(tf)
+        data = bytes(reply.readAll())
+        ok = reply.error() == QNetworkReply.NoError
+        reply.deleteLater()
+        if not ok:
+            return
+        img = QImage.fromData(data)
+        if img.isNull():
+            return
+        try:
+            save_thumb(img, tf)
+            self._set_thumb(wid, tf)
+        except OSError as exc:
+            log.warning("Thumb da galeria: %s", exc)
+
+    def _set_thumb(self, wid: str, tf: Path) -> None:
+        item = self.items.get(wid)
+        pm = QPixmap(str(tf))
+        if item and not pm.isNull():
+            item.setIcon(QIcon(rounded(pm)))
+            if item is self.grid.currentItem():
+                self.update_detail()
+
+    def local_path(self, wid: str) -> Path:
+        return GALLERY_DIR / Path(self.entries[wid]["file"]).name
+
+    def _mark(self, wid: str) -> None:
+        item = self.items.get(wid)
+        if item:
+            title = self.entries[wid].get("title", wid)
+            item.setText(("✓ " if self.local_path(wid).exists() else "") + title)
+
+    def filter_items(self, text: str) -> None:
+        t = text.lower().strip()
+        for wid, item in self.items.items():
+            hay = f"{wid} {self.entries[wid].get('title', '')}".lower()
+            item.setHidden(bool(t) and t not in hay)
+
+    def update_detail(self) -> None:
+        item = self.grid.currentItem()
+        has = item is not None
+        self.apply_btn.setEnabled(has)
+        self.dl_btn.setEnabled(has)
+        self.del_btn.setVisible(has and self.is_admin)
+        if not has:
+            self.preview.setPixmap(placeholder_pixmap("Galeria").scaled(300, 169))
+            self.d_name.setText("Nenhum selecionado")
+            self.d_info.setText("Escolha um wallpaper e clique em Baixar e aplicar.")
+            self.progress.setVisible(self.publisher.busy)
+            self.dl_btn.show()
+            return
+        wid = item.data(Qt.UserRole)
+        w = self.entries[wid]
+        icon = item.icon().pixmap(240, 135)
+        self.preview.setPixmap(icon.scaled(300, 169, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        self.d_name.setText(w.get("title", wid))
+        tipo = {"video": "Vídeo animado", "gif": "GIF animado", "image": "Imagem"}.get(w.get("kind"), "")
+        extra = ""
+        if w.get("width") and w.get("height"):
+            extra = f"  •  {w['width']}x{w['height']}" + ("  •  em pé" if w.get("orientation") == "portrait" else "")
+        baixado = self.local_path(wid).exists()
+        self.d_info.setText(f"{tipo}  •  {human_size(int(w.get('size', 0)))}{extra}"
+                            + ("\n✓ Já está na sua biblioteca" if baixado else ""))
+        self.apply_btn.setText("Aplicar" if baixado else "Baixar e aplicar")
+        self.dl_btn.setVisible(not baixado)
+        busy = wid in self.downloading
+        self.progress.setVisible(busy or self.publisher.busy)
+        self.apply_btn.setEnabled(not busy)
+        self.dl_btn.setEnabled(not busy)
+
+    # ---------- download ----------
+    def download_selected(self, apply: bool) -> None:
+        item = self.grid.currentItem()
+        if not item:
+            return
+        wid = item.data(Qt.UserRole)
+        dest = self.local_path(wid)
+        if dest.exists():
+            self._finish(wid, dest, apply)
+            return
+        if wid in self.downloading:
+            return
+        GALLERY_DIR.mkdir(parents=True, exist_ok=True)
+        part = dest.with_name(dest.name + ".part")
+        try:
+            fh = open(part, "wb")
+        except OSError as exc:
+            QMessageBox.warning(self, APP_NAME, f"Não foi possível salvar: {exc}")
+            return
+        entry = self.entries[wid]
+        req = self._request(f"{GALLERY_RAW}/{quote(entry['file'])}")
+        req.setTransferTimeout(60000)
+        reply = self.net.get(req)
+        reply.setReadBufferSize(1 << 20)
+        self.downloading[wid] = reply
+        hasher = hashlib.sha256()
+        self.progress.setValue(0)
+        self.update_detail()
+        log.info("Baixando da galeria: %s", wid)
+
+        def on_ready():
+            try:
+                chunk = bytes(reply.readAll())
+                hasher.update(chunk)
+                fh.write(chunk)
+            except OSError as exc:
+                log.error("Gravando %s: %s", wid, exc)
+                reply.abort()
+
+        def on_progress(got, total):
+            if self.grid.currentItem() is self.items.get(wid):
+                self.progress.setMaximum(total if total > 0 else 0)
+                self.progress.setValue(got)
+                self.progress.setFormat(f"{human_size(got)} de {human_size(total)}" if total > 0 else human_size(got))
+
+        def on_done():
+            on_ready()
+            fh.close()
+            ok = reply.error() == QNetworkReply.NoError
+            err = reply.errorString()
+            reply.deleteLater()
+            self.downloading.pop(wid, None)
+            want = entry.get("sha256")
+            if ok and want and hasher.hexdigest() != want:
+                ok, err = False, "o arquivo chegou corrompido (soma de verificação diferente)."
+            if ok:
+                try:
+                    part.replace(dest)
+                except OSError as exc:
+                    ok, err = False, str(exc)
+            if not ok:
+                part.unlink(missing_ok=True)
+                log.error("Download falhou (%s): %s", wid, err)
+                QMessageBox.warning(self, APP_NAME, f"Download falhou:\n{err}")
+                self.update_detail()
+                return
+            self._mark(wid)
+            self._finish(wid, dest, apply)
+
+        reply.readyRead.connect(on_ready)
+        reply.downloadProgress.connect(on_progress)
+        reply.finished.connect(on_done)
+
+    def _finish(self, wid: str, dest: Path, apply: bool) -> None:
+        title = self.entries.get(wid, {}).get("title", wid)
+        self.main.add_paths([str(dest)])
+        if apply:
+            if self.main.manager.apply(None, str(dest.resolve())):
+                self.main.statusBar().showMessage(f"Aplicado: {title}", 4000)
+            else:
+                QMessageBox.warning(self, APP_NAME, "Baixou, mas não foi possível aplicar. Veja o log.")
+        else:
+            self.main.statusBar().showMessage(f"Baixado para a biblioteca: {title}", 4000)
+        self.update_detail()
+
+    def shutdown(self) -> None:
+        self.auto_timer.stop()
+        for reply in list(self.downloading.values()):
+            reply.abort()
+
+
+class MainWindow(QMainWindow):
+    license_checked = Signal(object, object)
+
+    def __init__(self, config: Config, manager: WallpaperManager, licensing: Licensing, info: LicenseInfo):
+        super().__init__()
+        self.config = config
+        self.manager = manager
+        self.licensing = licensing
+        self.license_info = info
+        self.quitting = False
+        self.tray_hint_shown = False
+        self.items = {}
+        self.setWindowTitle(f"{APP_NAME} {APP_VERSION}")
+        self.setWindowIcon(app_icon())
+        self.resize(1240, 820)
+        self.setMinimumSize(980, 700)
+        self.setAcceptDrops(True)
+        make_glass(self, config.data["transparency"])
+
+        self.thumbs = Thumbnailer()
+        self.thumbs.ready.connect(self.on_thumb_ready)
+
+        root = QWidget()
+        h = QHBoxLayout(root)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(0)
+        h.addWidget(self._build_sidebar())
+        self.pages = QStackedWidget()
+        self.gallery = GalleryPage(self)
+        self.pages.addWidget(self.gallery)
+        self.pages.addWidget(self._build_library())
+        self.pages.addWidget(self._build_monitors())
+        self.pages.addWidget(self._build_settings())
+        h.addWidget(self.pages, 1)
+        self.setCentralWidget(root)
+        self.statusBar().setStyleSheet("background:#0d0a16; color:#8c84a8;")
+
+        self._build_tray()
+        self.gallery.sync_admin()
+        manager.changed.connect(self.refresh_monitor_views)
+        for path in config.data["library"]:
+            self._add_item(path)
+        self.add_bundled()
+        self.refresh_monitor_views()
+
+        self.license_checked.connect(self.on_license_checked)
+        self.license_timer = QTimer(self)
+        self.license_timer.timeout.connect(self.recheck_license)
+        self.license_timer.start(LICENSE_RECHECK_MS)
+
+    # ---------- license ----------
+    def recheck_license(self) -> None:
+        self.licensing.validate_async(self.license_info.key, lambda i, e: self.license_checked.emit(i, e))
+
+    def on_license_checked(self, info, err) -> None:
+        if not err:
+            self.license_info = info
+            self.lic_label.setText(self.license_text())
+            return
+        log.warning("Licenca perdeu validade: %s", err)
+        self.licensing.remove()
+        self.manager.shutdown()
+        self.hide()
+        new = ensure_license(self.licensing, err)
+        if new is None:
+            self.quit_app()
+            return
+        self.license_info = new
+        self.lic_label.setText(self.license_text())
+        self.manager.start()
+        self.bring_to_front()
+
+    def license_text(self) -> str:
+        i = self.license_info
+        validade = "Vitalícia" if i.expiry_day is None else f"válida até {i.expiry_text}"
+        return f"Ativada • {validade}\nID da máquina: {self.licensing.mid}"
+
+    def change_key(self) -> None:
+        if QMessageBox.question(self, APP_NAME, "Remover a key atual e ativar outra?") != QMessageBox.Yes:
+            return
+        self.licensing.remove()
+        self.on_license_checked(None, "Cole a nova key.")
+
+    # ---------- sidebar ----------
+    def _build_sidebar(self) -> QFrame:
+        bar = QFrame(objectName="sidebar")
+        bar.setFixedWidth(210)
+        v = QVBoxLayout(bar)
+        v.setContentsMargins(0, 0, 0, 12)
+        v.setSpacing(2)
+        v.addWidget(brand_header())
+        self.nav = QButtonGroup(self)
+        for i, name in enumerate(("☁   Galeria", "🖼   Biblioteca", "🖥   Monitores", "⚙   Configurações")):
+            b = QPushButton(name, objectName="nav", checkable=True)
+            b.clicked.connect(lambda _=False, i=i: self.pages.setCurrentIndex(i))
+            self.nav.addButton(b, i)
+            v.addWidget(b)
+        self.nav.button(0).setChecked(True)
+        v.addStretch(1)
+        self.pause_btn = QPushButton("⏸  Pausar tudo")
+        self.pause_btn.clicked.connect(self.toggle_pause)
+        wrap = QHBoxLayout()
+        wrap.setContentsMargins(12, 0, 12, 0)
+        wrap.addWidget(self.pause_btn)
+        v.addLayout(wrap)
+        v.addWidget(QLabel(f"  v{APP_VERSION} • Otimização • Velocidade • Performance", objectName="muted", wordWrap=True))
+        return bar
+
+    # ---------- library ----------
+    def _build_library(self) -> QWidget:
+        page = QWidget(objectName="page")
+        v = QVBoxLayout(page)
+        v.setContentsMargins(24, 20, 24, 16)
+        top = QHBoxLayout()
+        top.addWidget(QLabel("Biblioteca", objectName="h1"))
+        top.addStretch(1)
+        self.search = QLineEdit(placeholderText="Buscar...")
+        self.search.setFixedWidth(240)
+        self.search.textChanged.connect(self.filter_items)
+        top.addWidget(self.search)
+        for text, fn in (("＋ Arquivos", self.add_files), ("＋ Pasta", self.add_folder), ("Remover", self.remove_selected)):
+            b = QPushButton(text)
+            b.clicked.connect(fn)
+            top.addWidget(b)
+        v.addLayout(top)
+        v.addWidget(BannerLabel(190))
+        tipos = "vídeos, GIFs, imagens ou HTML" if HAS_WEB else "vídeos, GIFs ou imagens"
+        v.addWidget(QLabel(f"Arraste {tipos} para cá ou use ＋ Arquivos. Dê dois cliques para aplicar.",
+                           objectName="muted"))
+        v.addSpacing(6)
+
+        body = QHBoxLayout()
+        self.grid = QListWidget()
+        self.grid.setViewMode(QListView.IconMode)
+        self.grid.setIconSize(QSize(240, 135))
+        self.grid.setGridSize(QSize(262, 180))
+        self.grid.setResizeMode(QListView.Adjust)
+        self.grid.setMovement(QListView.Static)
+        self.grid.setUniformItemSizes(True)
+        self.grid.setWordWrap(True)
+        self.grid.currentItemChanged.connect(lambda *_: self.update_detail())
+        self.grid.itemDoubleClicked.connect(lambda *_: self.apply_selected())
+        body.addWidget(self.grid, 1)
+
+        card = QFrame(objectName="card")
+        card.setFixedWidth(330)
+        cv = QVBoxLayout(card)
+        cv.setContentsMargins(14, 14, 14, 14)
+        self.preview = QLabel(alignment=Qt.AlignCenter)
+        self.preview.setFixedSize(300, 169)
+        self.preview.setStyleSheet("background: transparent;")
+        self.d_name = QLabel("Nenhum selecionado")
+        self.d_name.setWordWrap(True)
+        self.d_name.setStyleSheet("font-size:17px; font-weight:700;")
+        self.d_info = QLabel("", objectName="muted")
+        self.d_info.setWordWrap(True)
+        self.target = QComboBox()
+        self.apply_btn = QPushButton("Aplicar wallpaper", objectName="primary")
+        self.apply_btn.clicked.connect(self.apply_selected)
+        cv.addWidget(self.preview)
+        cv.addWidget(self.d_name)
+        cv.addWidget(self.d_info)
+        cv.addSpacing(8)
+        cv.addWidget(QLabel("Aplicar em:"))
+        cv.addWidget(self.target)
+        cv.addWidget(self.apply_btn)
+        cv.addStretch(1)
+        body.addWidget(card)
+        v.addLayout(body, 1)
+        self.update_detail()
+        return page
+
+    def _add_item(self, path: str) -> None:
+        if path in self.items:
+            return
+        item = QListWidgetItem(QIcon(placeholder_pixmap("...")), Path(path).stem)
+        item.setData(Qt.UserRole, path)
+        item.setToolTip(path)
+        self.grid.addItem(item)
+        self.items[path] = item
+        self.thumbs.request(path)
+
+    def add_paths(self, paths) -> None:
+        added = 0
+        for p in paths:
+            p = str(Path(p).resolve())
+            if kind_of(p) and Path(p).is_file() and p not in self.config.data["library"]:
+                self.config.data["library"].append(p)
+                self._add_item(p)
+                added += 1
+        if added:
+            self.config.save()
+        self.statusBar().showMessage(f"{added} item(ns) adicionado(s).", 4000)
+        log.info("%d itens adicionados a biblioteca.", added)
+
+    def add_bundled(self) -> None:
+        """Wallpapers que vem com o app entram na biblioteca uma unica vez."""
+        if not BUNDLED_DIR.is_dir():
+            return
+        seen = set(self.config.data["bundled_seen"])
+        new = [str(p.resolve()) for p in sorted(BUNDLED_DIR.rglob("*"))
+               if p.suffix.lower() in SUPPORTED_EXT and p.name not in seen]
+        if new:
+            self.add_paths(new)
+            self.config.data["bundled_seen"] = sorted(seen | {Path(p).name for p in new})
+            self.config.save()
+
+    def add_files(self) -> None:
+        exts = " ".join(f"*{e}" for e in sorted(SUPPORTED_EXT))
+        files, _ = QFileDialog.getOpenFileNames(self, "Adicionar wallpapers", "", f"Wallpapers ({exts})")
+        self.add_paths(files)
+
+    def add_folder(self) -> None:
+        folder = QFileDialog.getExistingDirectory(self, "Adicionar pasta")
+        if folder:
+            self.add_paths(sorted(str(p) for p in Path(folder).rglob("*") if p.suffix.lower() in SUPPORTED_EXT))
+
+    def remove_selected(self) -> None:
+        item = self.grid.currentItem()
+        if not item:
+            return
+        path = item.data(Qt.UserRole)
+        self.manager.clear_path(path)
+        self.config.data["library"].remove(path)
+        self.config.save()
+        self.items.pop(path, None)
+        self.grid.takeItem(self.grid.row(item))
+        self.statusBar().showMessage("Removido da biblioteca.", 3000)
+
+    def filter_items(self, text: str) -> None:
+        t = text.lower().strip()
+        for path, item in self.items.items():
+            item.setHidden(bool(t) and t not in Path(path).name.lower())
+
+    def icon_pixmap(self, path: str) -> QPixmap:
+        tp = thumb_path(path)
+        if tp.exists():
+            pm = QPixmap(str(tp))
+            if not pm.isNull():
+                return rounded(pm)
+        return placeholder_pixmap({"video": "VÍDEO", "image": "IMAGEM", "html": "HTML"}.get(kind_of(path), "?"))
+
+    def on_thumb_ready(self, path: str) -> None:
+        item = self.items.get(path)
+        if item:
+            item.setIcon(QIcon(self.icon_pixmap(path)))
+            if item is self.grid.currentItem():
+                self.update_detail()
+
+    def update_detail(self) -> None:
+        item = self.grid.currentItem()
+        self.apply_btn.setEnabled(item is not None and bool(self.manager.monitors))
+        if not item:
+            self.preview.setPixmap(placeholder_pixmap("SouzaPaper").scaled(300, 169))
+            self.d_name.setText("Nenhum selecionado")
+            self.d_info.setText("Selecione um wallpaper na grade.")
+            return
+        path = item.data(Qt.UserRole)
+        self.preview.setPixmap(self.icon_pixmap(path).scaled(300, 169, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        self.d_name.setText(Path(path).name)
+        try:
+            size = f"{os.path.getsize(path) / 1048576:.1f} MB"
+        except OSError:
+            size = "arquivo ausente"
+        using = [self.monitor_label(i, m) for i, m in enumerate(self.manager.monitors)
+                 if self.config.data["assignments"].get(m["device"]) == path]
+        self.d_info.setText(f"Tipo: {kind_of(path)}  •  {size}\n{path}"
+                            + (f"\n\nEm uso: {', '.join(using)}" if using else ""))
+
+    def apply_selected(self) -> None:
+        item = self.grid.currentItem()
+        if not item:
+            return
+        path = item.data(Qt.UserRole)
+        if self.manager.apply(self.target.currentData(), path):
+            self.statusBar().showMessage(f"Aplicado: {Path(path).name}", 4000)
+        else:
+            QMessageBox.warning(self, APP_NAME, "Não foi possível aplicar esse wallpaper. Veja o log.")
+
+    # ---------- monitors ----------
+    def _build_monitors(self) -> QWidget:
+        page = QWidget(objectName="page")
+        v = QVBoxLayout(page)
+        v.setContentsMargins(24, 20, 24, 16)
+        top = QHBoxLayout()
+        top.addWidget(QLabel("Monitores", objectName="h1"))
+        top.addStretch(1)
+        setup = QPushButton("Configurar meu setup")
+        setup.clicked.connect(lambda: self.run_setup(force=True))
+        top.addWidget(setup)
+        v.addLayout(top)
+        v.addWidget(QLabel("Cada monitor pode ter seu próprio wallpaper.", objectName="muted"))
+        self.mon_box = QVBoxLayout()
+        v.addLayout(self.mon_box)
+        v.addStretch(1)
+        return page
+
+    def monitor_label(self, i: int, m: dict) -> str:
+        o = self.config.data["monitor_layout"].get(m["device"], {}).get("orientation")
+        pos = " • em pé" if o == PORTRAIT else ""
+        return f"Monitor {i + 1} ({m['w']}x{m['h']}){' • principal' if m['primary'] else ''}{pos}"
+
+    # ---------- setup ----------
+    def needs_setup(self) -> bool:
+        devices = sorted(m["device"] for m in self.manager.monitors)
+        return not self.config.data["setup_done"] or devices != sorted(self.config.data["setup_devices"])
+
+    def run_setup(self, force: bool = False) -> None:
+        if not self.manager.monitors:
+            self.manager.monitors = list_monitors()
+        if not self.manager.monitors or not (force or self.needs_setup()):
+            return
+        dlg = SetupDialog(self.manager.monitors, self.config.data["monitor_layout"], self)
+        make_glass(dlg, self.config.data["transparency"])
+        if dlg.exec() == QDialog.Accepted:
+            self.config.data["monitor_layout"] = dlg.result_layout()
+        else:
+            self.config.data["monitor_layout"] = normalize_layout(self.manager.monitors,
+                                                                  self.config.data["monitor_layout"])
+        self.config.data["setup_done"] = True
+        self.config.data["setup_devices"] = sorted(m["device"] for m in self.manager.monitors)
+        self.config.save()
+        self.refresh_monitor_views()
+        self.nav.button(0).setChecked(True)
+        self.pages.setCurrentIndex(0)  # vai direto para a aba de wallpapers
+
+    def refresh_monitor_views(self) -> None:
+        current = self.target.currentData()
+        self.target.clear()
+        self.target.addItem("Todos os monitores", None)
+        for i, m in enumerate(self.manager.monitors):
+            self.target.addItem(self.monitor_label(i, m), m["device"])
+        idx = self.target.findData(current)
+        self.target.setCurrentIndex(max(idx, 0))
+
+        while self.mon_box.count():
+            w = self.mon_box.takeAt(0).widget()
+            if w:
+                w.deleteLater()
+        for i, m in enumerate(self.manager.monitors):
+            card = QFrame(objectName="card")
+            h = QHBoxLayout(card)
+            h.setContentsMargins(14, 12, 14, 12)
+            path = self.config.data["assignments"].get(m["device"])
+            thumb = QLabel()
+            thumb.setFixedSize(160, 90)
+            pm = self.icon_pixmap(path) if path else placeholder_pixmap("—")
+            thumb.setPixmap(pm.scaled(160, 90, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            h.addWidget(thumb)
+            info = QVBoxLayout()
+            info.addWidget(QLabel(self.monitor_label(i, m), styleSheet="font-weight:600;"))
+            info.addWidget(QLabel(Path(path).name if path else "Wallpaper padrão do Windows", objectName="muted"))
+            h.addLayout(info, 1)
+            if path:
+                b = QPushButton("Limpar")
+                b.clicked.connect(lambda _=False, d=m["device"]: self.manager.clear(d))
+                h.addWidget(b)
+            self.mon_box.addWidget(card)
+        self.update_detail()
+
+    # ---------- settings ----------
+    def _build_settings(self) -> QWidget:
+        page = QWidget(objectName="page")
+        v = QVBoxLayout(page)
+        v.setContentsMargins(24, 20, 24, 16)
+        v.addWidget(QLabel("Configurações", objectName="h1"))
+        card = QFrame(objectName="card")
+        form = QFormLayout(card)
+        form.setContentsMargins(18, 18, 18, 18)
+        form.setVerticalSpacing(14)
+        d = self.config.data
+
+        self.vol = QSlider(Qt.Horizontal, minimum=0, maximum=100, value=d["volume"])
+        self.vol_lbl = QLabel(f"{d['volume']}%")
+        self.vol.valueChanged.connect(self.on_volume)
+        row = QHBoxLayout()
+        row.addWidget(self.vol, 1)
+        row.addWidget(self.vol_lbl)
+        form.addRow("Volume", row)
+
+        self.mute_cb = QCheckBox("Sem som", checked=d["muted"])
+        self.mute_cb.toggled.connect(lambda c: self.set_opt("muted", c, True))
+        form.addRow("Áudio", self.mute_cb)
+
+        self.fit = QComboBox()
+        for k, label in FIT_MODES.items():
+            self.fit.addItem(label, k)
+        self.fit.setCurrentIndex(self.fit.findData(d["fit_mode"]))
+        self.fit.currentIndexChanged.connect(lambda _: self.set_opt("fit_mode", self.fit.currentData(), True))
+        form.addRow("Ajuste", self.fit)
+
+        glass = QCheckBox("Efeito de transparência (vidro) — reinicie o app para aplicar",
+                          checked=d["transparency"])
+        glass.toggled.connect(lambda c: self.set_opt("transparency", c))
+        form.addRow("Visual", glass)
+
+        fs = QCheckBox("Pausar o monitor com jogo/app em tela cheia", checked=d["pause_on_fullscreen"])
+        fs.toggled.connect(lambda c: self.set_opt("pause_on_fullscreen", c))
+        form.addRow("Desempenho", fs)
+        mx = QCheckBox("Pausar também quando a janela em foco está maximizada", checked=d["pause_on_maximized"])
+        mx.toggled.connect(lambda c: self.set_opt("pause_on_maximized", c))
+        form.addRow("", mx)
+        bat = QCheckBox("Pausar quando o notebook estiver na bateria", checked=d["pause_on_battery"])
+        bat.toggled.connect(lambda c: self.set_opt("pause_on_battery", c))
+        form.addRow("", bat)
+
+        self.auto_cb = QCheckBox("Iniciar com o Windows", checked=autostart_enabled())
+        self.auto_cb.toggled.connect(self.on_autostart)
+        form.addRow("Inicialização", self.auto_cb)
+        smin = QCheckBox("Iniciar minimizado na bandeja", checked=d["start_minimized"])
+        smin.toggled.connect(lambda c: self.set_opt("start_minimized", c))
+        form.addRow("", smin)
+        tray = QCheckBox("Fechar a janela mantém rodando na bandeja", checked=d["minimize_to_tray"])
+        tray.toggled.connect(lambda c: self.set_opt("minimize_to_tray", c))
+        form.addRow("Janela", tray)
+
+        lic_row = QHBoxLayout()
+        self.lic_label = QLabel(self.license_text(), objectName="muted")
+        lic_row.addWidget(self.lic_label, 1)
+        lic_btn = QPushButton("Trocar key")
+        lic_btn.clicked.connect(self.change_key)
+        lic_row.addWidget(lic_btn)
+        form.addRow("Licença", lic_row)
+
+        adm_row = QHBoxLayout()
+        self.adm_label = QLabel("", objectName="muted", wordWrap=True)
+        adm_row.addWidget(self.adm_label, 1)
+        self.adm_btn = QPushButton("")
+        self.adm_btn.clicked.connect(self.toggle_admin)
+        adm_row.addWidget(self.adm_btn)
+        form.addRow("Galeria", adm_row)
+        self._sync_admin_row()
+
+        folder = QPushButton("Abrir pasta de dados e logs")
+        folder.clicked.connect(lambda: os.startfile(str(APP_DIR)))
+        form.addRow("Dados", folder)
+        build = sys.getwindowsversion().build
+        form.addRow("Sistema", QLabel(f"Windows {'11' if build >= 22000 else '10'} (build {build})",
+                                      objectName="muted"))
+        v.addWidget(card)
+        v.addStretch(1)
+        return page
+
+    def _sync_admin_row(self) -> None:
+        admin = bool(AdminStore(ADMIN_PATH).token())
+        self.adm_label.setText("Modo administrador ativo: o botão ＋ Adicionar publica para todos."
+                               if admin else "Só o dono da galeria publica wallpapers para todos.")
+        self.adm_btn.setText("Sair do modo admin" if admin else "Modo administrador")
+
+    def toggle_admin(self) -> None:
+        store = AdminStore(ADMIN_PATH)
+        if store.token():
+            store.remove()
+            self._sync_admin_row()
+            self.gallery.sync_admin()
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f"{APP_NAME} - Modo administrador")
+        dlg.setFixedWidth(480)
+        v = QVBoxLayout(dlg)
+        v.setContentsMargins(22, 20, 22, 20)
+        v.addWidget(QLabel("Modo administrador", objectName="h1"))
+        v.addWidget(QLabel(f"Cole um token do GitHub (fine-grained) com acesso a {GALLERY_OWNER}/{GALLERY_REPO} "
+                           "e permissão Contents: Read and write. Ele fica criptografado só neste PC.",
+                           objectName="muted", wordWrap=True))
+        edit = QLineEdit(placeholderText="github_pat_...", echoMode=QLineEdit.Password)
+        v.addWidget(edit)
+        msg = QLabel("", objectName="muted", wordWrap=True)
+        v.addWidget(msg)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        cancel = QPushButton("Cancelar")
+        cancel.clicked.connect(dlg.reject)
+        ok = QPushButton("Ativar", objectName="primary")
+        row.addWidget(cancel)
+        row.addWidget(ok)
+        v.addLayout(row)
+
+        def checked(good: bool, text: str) -> None:
+            ok.setEnabled(True)
+            msg.setText(text)
+            if good:
+                try:
+                    store.save(edit.text())
+                except OSError as exc:
+                    msg.setText(f"Não foi possível salvar o token: {exc}")
+                    return
+                dlg.accept()
+
+        def go() -> None:
+            if not edit.text().strip():
+                msg.setText("Cole o token primeiro.")
+                return
+            ok.setEnabled(False)
+            msg.setText("Verificando no GitHub...")
+            self.gallery.publisher.check_token(edit.text(), checked)
+
+        ok.clicked.connect(go)
+        if dlg.exec() == QDialog.Accepted:
+            self._sync_admin_row()
+            self.gallery.sync_admin()
+            self.gallery.refresh(silent=True)
+
+    def set_opt(self, key: str, value, apply: bool = False) -> None:
+        self.config.data[key] = value
+        self.config.save()
+        if apply:
+            self.manager.apply_settings()
+        self.refresh_tray()
+
+    def on_volume(self, value: int) -> None:
+        self.vol_lbl.setText(f"{value}%")
+        self.set_opt("volume", value, True)
+
+    def on_autostart(self, enabled: bool) -> None:
+        try:
+            set_autostart(enabled)
+        except OSError as exc:
+            log.error("Registro: %s", exc)
+            QMessageBox.warning(self, APP_NAME, f"Falha ao alterar inicialização: {exc}")
+            self.auto_cb.blockSignals(True)
+            self.auto_cb.setChecked(autostart_enabled())
+            self.auto_cb.blockSignals(False)
+
+    # ---------- tray ----------
+    def _build_tray(self) -> None:
+        self.tray = QSystemTrayIcon(self.windowIcon(), self)
+        self.tray.setToolTip(APP_NAME)
+        menu = QMenu()
+        menu.addAction("Abrir painel", self.bring_to_front)
+        self.t_pause = menu.addAction("", self.toggle_pause)
+        self.t_mute = menu.addAction("", lambda: self.mute_cb.setChecked(not self.mute_cb.isChecked()))
+        menu.addSeparator()
+        menu.addAction("Sair", self.quit_app)
+        self.tray_menu = menu
+        self.tray.setContextMenu(menu)
+        self.tray.activated.connect(
+            lambda r: self.bring_to_front() if r in (QSystemTrayIcon.DoubleClick, QSystemTrayIcon.Trigger) else None)
+        self.tray.show()
+        self.refresh_tray()
+
+    def refresh_tray(self) -> None:
+        paused = self.manager.manual_pause
+        self.t_pause.setText("Retomar" if paused else "Pausar")
+        self.pause_btn.setText("▶  Retomar" if paused else "⏸  Pausar tudo")
+        self.t_mute.setText("Ativar som" if self.config.data["muted"] else "Silenciar")
+
+    def toggle_pause(self) -> None:
+        self.manager.set_manual_pause(not self.manager.manual_pause)
+        self.refresh_tray()
+
+    def bring_to_front(self) -> None:
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+        if getattr(self, "setup_pending", False):
+            self.setup_pending = False
+            QTimer.singleShot(150, self.run_setup)
+
+    def quit_app(self) -> None:
+        self.quitting = True
+        self.gallery.shutdown()
+        self.manager.shutdown()
+        self.tray.hide()
+        QApplication.quit()
+
+    # ---------- events ----------
+    def closeEvent(self, event) -> None:
+        if not self.quitting and self.config.data["minimize_to_tray"]:
+            event.ignore()
+            self.hide()
+            if not self.tray_hint_shown:
+                self.tray.showMessage(APP_NAME, "Continuo rodando na bandeja.", QSystemTrayIcon.Information, 3000)
+                self.tray_hint_shown = True
+            return
+        if not self.quitting:
+            self.quitting = True
+            self.manager.shutdown()
+            self.tray.hide()
+        event.accept()
+        QApplication.quit()
+
+    def dragEnterEvent(self, e) -> None:
+        if e.mimeData().hasUrls():
+            e.acceptProposedAction()
+
+    def dropEvent(self, e) -> None:
+        paths = []
+        for url in e.mimeData().urls():
+            p = Path(url.toLocalFile())
+            if p.is_dir():
+                paths += [str(x) for x in p.rglob("*") if x.suffix.lower() in SUPPORTED_EXT]
+            else:
+                paths.append(str(p))
+        self.add_paths(paths)
+
+
+# ======================= main =======================
+def setup_logging(debug: bool) -> None:
+    APP_DIR.mkdir(parents=True, exist_ok=True)
+    handlers = [RotatingFileHandler(LOG_PATH, maxBytes=1_000_000, backupCount=2, encoding="utf-8")]
+    if sys.stderr:
+        handlers.append(logging.StreamHandler())
+    logging.basicConfig(level=logging.DEBUG if debug else logging.INFO,
+                        format="%(asctime)s [%(levelname)s] %(message)s", handlers=handlers)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="SouzaPaper - wallpapers animados")
+    ap.add_argument("--minimized", action="store_true", help="iniciar na bandeja")
+    ap.add_argument("--debug", action="store_true", help="log detalhado")
+    ap.add_argument("--config", type=Path, default=CONFIG_PATH, help="caminho do config.json")
+    args = ap.parse_args()
+    setup_logging(args.debug)
+    log.info("SouzaPaper %s iniciando (Windows build %d).", APP_VERSION, sys.getwindowsversion().build)
+
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("SouzaStore.SouzaPaper")
+    except (AttributeError, OSError):
+        pass
+
+    lower_priority()
+    app = QApplication(sys.argv)
+    app.setApplicationName(APP_NAME)
+    app.setQuitOnLastWindowClosed(False)
+    app.setStyleSheet(STYLE + (GLASS_STYLE if glass_enabled() else ""))
+    app.setWindowIcon(app_icon())
+
+    sock = QLocalSocket()
+    sock.connectToServer(SERVER_NAME)
+    if sock.waitForConnected(300):
+        sock.write(b"show")
+        sock.flush()
+        sock.waitForBytesWritten(300)
+        log.info("Ja em execucao, janela existente chamada.")
+        return 0
+    QLocalServer.removeServer(SERVER_NAME)
+    server = QLocalServer()
+    if not server.listen(SERVER_NAME):
+        log.warning("Servidor de instancia unica falhou: %s", server.errorString())
+
+    licensing = Licensing(APP_DIR)
+    info = ensure_license(licensing)
+    if info is None:
+        log.info("Sem licenca, saindo.")
+        return 0
+
+    if not QSystemTrayIcon.isSystemTrayAvailable():
+        QMessageBox.critical(None, APP_NAME, "Bandeja do sistema indisponível.")
+        return 1
+
+    config = Config(args.config)
+    manager = WallpaperManager(config)
+    manager.start()
+    window = MainWindow(config, manager, licensing, info)
+    server.newConnection.connect(lambda: (server.nextPendingConnection(), window.bring_to_front()))
+
+    if not (args.minimized or config.data["start_minimized"]):
+        window.show()
+        QTimer.singleShot(150, window.run_setup)  # primeira vez ou monitores mudaram
+    else:
+        window.setup_pending = True
+    try:
+        return app.exec()
+    finally:
+        if not window.quitting:
+            manager.shutdown()
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception:
+        log.exception("Erro fatal")
+        try:
+            ctypes.windll.user32.MessageBoxW(None, f"O SouzaPaper encontrou um erro.\nVeja o log em:\n{LOG_PATH}",
+                                             APP_NAME, 0x10)
+        except Exception:
+            pass
+        sys.exit(1)
