@@ -13,33 +13,35 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - name: Deps
-        run: python -m pip install --upgrade pip pyinstaller PySide6 cryptography
-      - name: PyInstaller
-        working-directory: app
-        run: >
-          pyinstaller --noconfirm --clean --windowed --name SouzaPaper --icon icon.ico
-          --add-data "assets;assets" --add-data "icon.ico;."
-          --hidden-import gallery_admin --hidden-import monitor_setup --hidden-import license
-          livepaper.py
-      - name: Installer
-        working-directory: app
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force ..\dist | Out-Null
-          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
-            $p = "${env:ProgramFiles(x86)}\NSIS"
-            if (-not (Test-Path "$p\makensis.exe")) { choco install nsis -y --no-progress }
-            $env:PATH = "$p;$env:PATH"
-          }
-          makensis installer.nsi
-      - name: Publish to builds branch
+      - name: Build
+        id: build
         shell: bash
         run: |
-          mkdir out && cp dist/*.exe out/
+          set -o pipefail
+          mkdir -p out dist
+          {
+            set -ex
+            python -m pip install --upgrade pip pyinstaller PySide6 cryptography
+            cd app
+            pyinstaller --noconfirm --clean --windowed --name SouzaPaper --icon icon.ico \
+              --add-data "assets;assets" --add-data "icon.ico;." \
+              --hidden-import gallery_admin --hidden-import monitor_setup --hidden-import license \
+              livepaper.py
+            ls dist/SouzaPaper
+            MK="/c/Program Files (x86)/NSIS/makensis.exe"
+            [ -f "$MK" ] || { choco install nsis -y --no-progress; }
+            [ -f "$MK" ] || MK="$(command -v makensis)"
+            "$MK" installer.nsi
+            cd ..
+            cp dist/*.exe out/
+          } 2>&1 | tee out/build.log
+      - name: Publish to builds branch
+        if: always()
+        shell: bash
+        run: |
           cd out
           git init -q -b builds
           git config user.name "SouzaPaper Build"
           git config user.email "build@souzapaper.local"
-          git add . && git commit -qm "build ${GITHUB_SHA::7}"
+          git add -A && git commit -qm "build ${GITHUB_SHA::7} (${{ steps.build.outcome }})"
           git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" builds
