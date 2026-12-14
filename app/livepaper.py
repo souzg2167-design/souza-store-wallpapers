@@ -19,10 +19,10 @@ if sys.getwindowsversion().build < 10240:
     sys.exit("SouzaPaper requer Windows 10 ou superior.")
 
 import winreg
-from PySide6.QtCore import QObject, QProcess, QRect, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEasingCurve, QEvent, QObject, QProcess, QRect, QSize, Qt, QTimer, QUrl, QVariantAnimation, Signal
 from PySide6.QtGui import (QColor, QFont, QIcon, QImage, QLinearGradient, QMovie,
                            QPainter, QPainterPath, QPen, QPixmap)
-from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink
+from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QSoundEffect, QVideoSink
 try:
     from PySide6.QtMultimediaWidgets import QVideoWidget
     HAS_VIDEO_WIDGET = True
@@ -31,10 +31,10 @@ except ImportError:  # sem o modulo: cai no caminho por CPU (mais pesado, mas fu
 from PySide6.QtNetwork import (QLocalServer, QLocalSocket, QNetworkAccessManager,
                                QNetworkReply, QNetworkRequest)
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox,
-                               QDialog, QFileDialog, QFormLayout, QFrame,
+                               QDialog, QFileDialog, QFormLayout, QFrame, QGridLayout,
                                QHBoxLayout, QLabel, QLineEdit, QListView,
                                QListWidget, QListWidgetItem, QMainWindow, QMenu,
-                               QMessageBox, QPlainTextEdit, QProgressBar, QProgressDialog, QPushButton, QSlider,
+                               QMessageBox, QPlainTextEdit, QProgressBar, QProgressDialog, QSizePolicy, QPushButton, QSlider,
                                QStackedLayout, QStackedWidget, QSystemTrayIcon,
                                QVBoxLayout, QWidget)
 
@@ -58,7 +58,7 @@ def load_web() -> bool:
     return QWebEngineView is not None
 
 APP_NAME = "SouzaPaper"
-APP_VERSION = "2.4.1"
+APP_VERSION = "2.5.0"
 SERVER_NAME = "SouzaPaper-singleton"
 APP_DIR = Path(os.environ.get("APPDATA", Path.home())) / APP_NAME
 THUMB_DIR = APP_DIR / "thumbs"
@@ -88,7 +88,7 @@ DEFAULT_CONFIG = {"library": [], "assignments": {}, "volume": 50, "muted": True,
                   "start_minimized": False, "minimize_to_tray": True, "bundled_seen": [], "transparency": True,
                   "pause_on_maximized": True, "pause_on_battery": True, "setup_done": False,
                   "monitor_layout": {}, "setup_devices": [], "gallery_seen": [],
-                  "theme": "azul", "monitor_order": [], "clone_mode": False}
+                  "theme": "azul", "ui_sounds": True, "ui_sound_volume": 45, "monitor_order": [], "clone_mode": False}
 SHELL_CLASSES = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"}
 LICENSE_RECHECK_MS = 6 * 3600 * 1000
 
@@ -822,7 +822,7 @@ STYLE = """
 * { font-family: 'Segoe UI Variable Display', 'Segoe UI'; font-size: 13px; color: #E8EEFA; }
 QMainWindow, QWidget#page, QDialog { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #070B14, stop:1 #04060C); }
 QFrame#sidebar { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #0A1226, stop:1 #05080F);
-                 border-right: 1px solid rgba(56,140,255,0.10); }
+                 border-right: 1px solid rgba(56,140,255,0.16); border-top-right-radius: 18px; border-bottom-right-radius: 18px; }
 QLabel#brandSub { color: #4D8DFF; font-size: 11px; font-weight: 800; letter-spacing: 2px; }
 QLabel#logo { font-size: 20px; font-weight: 900; font-style: italic; padding: 0;
               color: #FFFFFF; }
@@ -843,10 +843,11 @@ QPushButton#primary { border: none; color: white; padding: 11px 18px;
                       background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #1E6BFF, stop:1 #00B4FF); }
 QPushButton#primary:hover { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #4D8DFF, stop:1 #38CFFF); }
 QPushButton#primary:disabled { background: #1A2440; color: #5E6B85; }
-QPushButton#nav { background: transparent; border: none; text-align: left; padding: 12px 16px;
+QPushButton#nav { background: transparent; border: none; text-align: left; padding: 12px 17px; font-size: 15px;
                   margin: 2px 12px; border-radius: 10px; color: #9AA8C6; font-size: 14px; }
 QPushButton#nav:hover { background: rgba(255,255,255,0.05); color: #fff; }
-QPushButton#nav:checked { background: rgba(30,107,255,0.22); color: #fff; }
+QPushButton#nav:checked { color: #fff; font-weight: 700;
+                          background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #1E6BFF, stop:1 #00B4FF); }
 QFrame#card { background: rgba(255,255,255,0.035); border: 1px solid rgba(255,255,255,0.07); border-radius: 16px; }
 QListWidget { background: transparent; border: none; outline: none; }
 QListWidget::item { border-radius: 14px; padding: 8px; color: #D6E0F5; }
@@ -1180,6 +1181,144 @@ class Updater(QObject):
         reply.finished.connect(done)
 
 
+# ======================= Sons =======================
+SOUND_DIR = APP_DIR / "sons"
+SOUND_VERSION = 1
+
+
+def _synth(path: Path, notes: list, dur: float, vol: float = 0.35, rate: int = 44100) -> None:
+    """Som 'cremoso': senoide com ataque macio, harmonico leve, decaimento exponencial e eco curto."""
+    import math
+    import struct
+    import wave
+    n = int(dur * rate)
+    buf = [0.0] * (n + int(0.09 * rate))
+    for start, freq, amp in notes:
+        s0 = int(start * rate)
+        for i in range(n - s0):
+            t = i / rate
+            env = min(1.0, t / 0.006) * math.exp(-t * 26)
+            v = (math.sin(2 * math.pi * freq * t) + 0.18 * math.sin(4 * math.pi * freq * t)
+                 + 0.06 * math.sin(6 * math.pi * freq * t)) * env * amp
+            buf[s0 + i] += v
+    d = int(0.055 * rate)  # eco suave, da a sensacao "fofa"
+    for i in range(len(buf) - 1, d - 1, -1):
+        buf[i] += buf[i - d] * 0.22
+    prev = 0.0
+    out = bytearray()
+    for v in buf:
+        prev += (v - prev) * 0.35  # passa-baixa: tira o "estalo"
+        out += struct.pack("<h", int(max(-1.0, min(1.0, prev * vol)) * 32767))
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(bytes(out))
+
+
+SOUND_SPECS = {
+    "hover":   ([(0, 1320, 0.25)], 0.06, 0.18),
+    "click":   ([(0, 620, 0.9), (0.004, 930, 0.35)], 0.11, 0.42),
+    "nav":     ([(0, 740, 0.7), (0.035, 990, 0.55)], 0.16, 0.36),
+    "toggle":  ([(0, 880, 0.6), (0.03, 660, 0.45)], 0.13, 0.32),
+    "success": ([(0, 784, 0.6), (0.07, 988, 0.55), (0.14, 1318, 0.5)], 0.42, 0.34),
+    "error":   ([(0, 392, 0.7), (0.08, 311, 0.6)], 0.3, 0.38),
+}
+
+
+class Sounds(QObject):
+    def __init__(self, config: Config):
+        super().__init__()
+        self.config = config
+        self.fx = {}
+        try:
+            SOUND_DIR.mkdir(parents=True, exist_ok=True)
+            stamp = SOUND_DIR / f"v{SOUND_VERSION}"
+            for name, (notes, dur, vol) in SOUND_SPECS.items():
+                f = SOUND_DIR / f"{name}.wav"
+                if not f.exists() or not stamp.exists():
+                    _synth(f, notes, dur, vol)
+            stamp.touch()
+        except OSError as exc:
+            log.warning("Sons indisponiveis: %s", exc)
+            return
+        for name in SOUND_SPECS:
+            e = QSoundEffect(self)
+            e.setSource(QUrl.fromLocalFile(str(SOUND_DIR / f"{name}.wav")))
+            self.fx[name] = e
+        self.apply_volume()
+
+    def apply_volume(self) -> None:
+        v = self.config.data["ui_sound_volume"] / 100
+        for e in self.fx.values():
+            e.setVolume(v)
+
+    def play(self, name: str) -> None:
+        e = self.fx.get(name)
+        if e and self.config.data["ui_sounds"]:
+            e.play()
+
+    def eventFilter(self, obj, ev) -> bool:
+        t = ev.type()
+        if isinstance(obj, QPushButton) and obj.isEnabled():
+            if t == QEvent.MouseButtonPress and ev.button() == Qt.LeftButton:
+                self.play("nav" if obj.objectName() == "nav" else "click")
+            elif t == QEvent.Enter and obj.objectName() == "nav":
+                self.play("hover")
+        elif isinstance(obj, QCheckBox) and t == QEvent.MouseButtonRelease and obj.isEnabled():
+            self.play("toggle")
+        return False
+
+
+# ======================= Barra lateral que abre no hover =======================
+class HoverSidebar(QFrame):
+    COLLAPSED = 76
+    EXPANDED = 232
+
+    def __init__(self, parent=None):
+        super().__init__(parent, objectName="sidebar")
+        self.anim = QVariantAnimation(self, duration=180, easingCurve=QEasingCurve.OutCubic)
+        self.anim.valueChanged.connect(lambda w: self.resize(int(w), self.height()))
+        self.anim.finished.connect(self._sync_extras)
+        self.extras = []  # widgets que so aparecem aberta
+        self.resize(self.COLLAPSED, 600)
+
+    def _go(self, target: int) -> None:
+        self.anim.stop()
+        self.anim.setStartValue(self.width())
+        self.anim.setEndValue(target)
+        self.raise_()
+        self.anim.start()
+
+    def _sync_extras(self) -> None:
+        opened = self.width() >= self.EXPANDED - 2
+        for w in self.extras:
+            w.setVisible(opened)
+
+    def enterEvent(self, e) -> None:
+        self._go(self.EXPANDED)
+        super().enterEvent(e)
+
+    def leaveEvent(self, e) -> None:
+        self._go(self.COLLAPSED)
+        for w in self.extras:
+            w.hide()
+        super().leaveEvent(e)
+
+
+class SidebarHost(QWidget):
+    """Reserva a largura da barra fechada; a barra aberta passa por cima do conteudo."""
+
+    def __init__(self, bar: HoverSidebar, parent=None):
+        super().__init__(parent)
+        self.bar = bar
+        self.setFixedWidth(HoverSidebar.COLLAPSED)
+
+    def resizeEvent(self, e) -> None:
+        self.bar.resize(self.bar.width(), self.height())
+        super().resizeEvent(e)
+
+
 class BannerLabel(QWidget):
     """Banner da Souza Store, preenchendo a area com cantos arredondados."""
 
@@ -1378,8 +1517,12 @@ class GalleryPage(QWidget):
         top.addWidget(self.refresh_btn)
         self.add_btn = QPushButton("＋  Adicionar", objectName="primary")
         self.add_btn.setToolTip("Publica wallpapers na galeria de todos os usuários")
-        self.add_btn.clicked.connect(self.publish_files)
+        self.add_btn.clicked.connect(lambda: self.publish_files())
         top.addWidget(self.add_btn)
+        self.add_dir_btn = QPushButton("＋  Pasta inteira")
+        self.add_dir_btn.setToolTip("Publica todos os wallpapers de uma pasta (inclui subpastas)")
+        self.add_dir_btn.clicked.connect(self.publish_folder)
+        top.addWidget(self.add_dir_btn)
         v.addLayout(top)
         self.status = QLabel("Wallpapers novos aparecem aqui assim que forem lançados.", objectName="muted")
         self.status.setWordWrap(True)
@@ -1433,16 +1576,39 @@ class GalleryPage(QWidget):
 
     def sync_admin(self) -> None:
         self.add_btn.setVisible(self.is_admin)
+        self.add_dir_btn.setVisible(self.is_admin)
         self.update_detail()
 
-    def publish_files(self) -> None:
+    def publish_folder(self) -> None:
+        if not self.is_admin:
+            return
+        folder = QFileDialog.getExistingDirectory(self, "Pasta de wallpapers para publicar")
+        if not folder:
+            return
+        files = sorted(str(p) for p in Path(folder).rglob("*") if p.is_file() and kind_of(str(p)) in ("video", "image"))
+        known = {w.get("title", "").lower() for w in self.entries.values()}
+        files = [f for f in files if Path(f).stem.lower() not in known]  # pula o que ja esta na galeria
+        big = [f for f in files if Path(f).stat().st_size > 95 * 1024 * 1024]
+        files = [f for f in files if f not in big]
+        if not files:
+            QMessageBox.information(self, APP_NAME, "Nenhum wallpaper novo nessa pasta.")
+            return
+        total = sum(Path(f).stat().st_size for f in files)
+        msg = f"Publicar {len(files)} wallpaper(s) ({human_size(total)}) para todos?"
+        if big:
+            msg += f"\n\n{len(big)} arquivo(s) acima de 95 MB serão pulados."
+        if QMessageBox.question(self, APP_NAME, msg) == QMessageBox.Yes:
+            self.publish_files(files)
+
+    def publish_files(self, files=None) -> None:
         if not self.is_admin:
             return
         if self.publisher.busy or getattr(self, "_waiting", None):
             QMessageBox.information(self, APP_NAME, "Espere o envio atual terminar.")
             return
-        exts = " ".join(f"*{e}" for e in sorted(VIDEO_EXT | IMAGE_EXT))
-        files, _ = QFileDialog.getOpenFileNames(self, "Adicionar à galeria de todos", "", f"Wallpapers ({exts})")
+        if not files:
+            exts = " ".join(f"*{e}" for e in sorted(VIDEO_EXT | IMAGE_EXT))
+            files, _ = QFileDialog.getOpenFileNames(self, "Adicionar à galeria de todos", "", f"Wallpapers ({exts})")
         files = [str(Path(f).resolve()) for f in files if kind_of(f) in ("video", "image")]
         if not files:
             return
@@ -1478,6 +1644,7 @@ class GalleryPage(QWidget):
         self.add_btn.setEnabled(True)
         self.progress.hide()
         self.status.setText(msg)
+        self.main.sounds.play("success" if ok else "error")
         if ok:
             self.main.statusBar().showMessage("Galeria atualizada para todo mundo.", 5000)
         else:
@@ -1798,6 +1965,8 @@ class MainWindow(QMainWindow):
         make_glass(self, config.data["transparency"])
         QTimer.singleShot(0, self.apply_theme)
 
+        self.sounds = Sounds(config)
+        QApplication.instance().installEventFilter(self.sounds)
         self.thumbs = Thumbnailer()
         self.thumbs.ready.connect(self.on_thumb_ready)
 
@@ -1808,17 +1977,26 @@ class MainWindow(QMainWindow):
         h.addWidget(self._build_sidebar())
         self.pages = QStackedWidget()
         self.gallery = GalleryPage(self)
+        self.pages.addWidget(self._build_home())
         self.pages.addWidget(self.gallery)
         self.pages.addWidget(self._build_library())
         self.pages.addWidget(self._build_monitors())
         self.pages.addWidget(self._build_settings())
         h.addWidget(self.pages, 1)
+        self.sidebar.setParent(root)
+        self.sidebar.move(0, 0)
+        self.sidebar.raise_()
         self.setCentralWidget(root)
         self.statusBar().setStyleSheet("background:#0d0a16; color:#8c84a8;")
 
         self._build_tray()
         self.gallery.sync_admin()
         manager.changed.connect(self.refresh_monitor_views)
+        manager.changed.connect(self.refresh_home)
+        self.pages.currentChanged.connect(lambda _i: self.refresh_home())
+        self.home_timer = QTimer(self, interval=3000)
+        self.home_timer.timeout.connect(self.refresh_home)
+        self.home_timer.start()
         for path in config.data["library"]:
             self._add_item(path)
         self.add_bundled()
@@ -1864,30 +2042,235 @@ class MainWindow(QMainWindow):
         self.licensing.remove()
         self.on_license_checked(None, "Cole a nova key.")
 
+    # ---------- inicio ----------
+    def go(self, index: int) -> None:
+        self.nav.button(index).setChecked(True)
+        self.pages.setCurrentIndex(index)
+
+    def _build_home(self) -> QWidget:
+        page = QWidget(objectName="page")
+        v = QVBoxLayout(page)
+        v.setContentsMargins(24, 20, 24, 16)
+        v.setSpacing(14)
+
+        head = QHBoxLayout()
+        hv = QVBoxLayout()
+        hv.setSpacing(2)
+        user = os.environ.get("USERNAME") or "Usuário"
+        hello = QLabel(f"Olá, <span style='color:{{accent}}'>{user}</span>!")
+        hello.setObjectName("hello")
+        hello.setStyleSheet("font-size:24px; font-weight:800;")
+        self.hello_lbl, self.hello_tpl = hello, hello.text()
+        hv.addWidget(hello)
+        ver = QHBoxLayout()
+        ver.addWidget(QLabel("Versão:", objectName="muted"))
+        ver.addWidget(QLabel(f"v{APP_VERSION}", objectName="chip"))
+        ver.addStretch(1)
+        hv.addLayout(ver)
+        head.addLayout(hv)
+        head.addStretch(1)
+        about = QPushButton("Sobre o programa")
+        about.clicked.connect(lambda: QMessageBox.about(
+            self, APP_NAME, f"<b>{APP_NAME} {APP_VERSION}</b><br>Wallpapers animados leves para Windows."
+            "<br>Pausa sozinho em jogos e na bateria.<br><br>© Souza Store"))
+        head.addWidget(about)
+        v.addLayout(head)
+
+        grid = QGridLayout()
+        grid.setSpacing(14)
+        grid.setColumnStretch(0, 3)
+        grid.setColumnStretch(1, 2)
+
+        stats = QHBoxLayout()
+        stats.setSpacing(14)
+        self.st_lic = self._stat_card("🛡", "Licença")
+        self.st_lib = self._stat_card("🖼", "Na biblioteca")
+        self.st_gal = self._stat_card("☁", "Na galeria", action=("Ver", lambda: self.go(1)))
+        for c in (self.st_lic, self.st_lib, self.st_gal):
+            stats.addWidget(c[0])
+        grid.addLayout(stats, 0, 0)
+
+        hero = QFrame(objectName="hero")
+        hl = QHBoxLayout(hero)
+        hl.setContentsMargins(30, 26, 26, 26)
+        tv = QVBoxLayout()
+        title = QLabel("SOUZA <b>PAPER</b>")
+        title.setStyleSheet("font-size:34px; font-weight:900;")
+        tv.addWidget(title)
+        sub = QLabel("Wallpapers animados no seu desktop, leves de verdade: "
+                     "pausam sozinhos em jogos, janelas maximizadas e na bateria.", wordWrap=True)
+        sub.setStyleSheet("font-size:14px;")
+        tv.addWidget(sub)
+        tv.addSpacing(10)
+        go_btn = QPushButton("Escolher wallpaper")
+        go_btn.setStyleSheet("QPushButton { background: white; color: #0A0A0A; border: none; border-radius: 12px;"
+                             " padding: 13px 26px; font-size: 14px; font-weight: 800; }"
+                             "QPushButton:hover { background: #EDEDED; }")
+        go_btn.clicked.connect(lambda: self.go(1))
+        bl = QHBoxLayout()
+        bl.addWidget(go_btn)
+        bl.addStretch(1)
+        tv.addLayout(bl)
+        tv.addStretch(1)
+        hl.addLayout(tv, 1)
+        logo = QLabel()
+        lp = QPixmap(str(ASSETS / "logo.png"))
+        if not lp.isNull():
+            logo.setPixmap(lp.scaled(170, 170, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        hl.addWidget(logo)
+        grid.addWidget(hero, 1, 0)
+
+        tools = QFrame(objectName="card")
+        tl = QVBoxLayout(tools)
+        tl.setContentsMargins(18, 14, 18, 16)
+        tl.addWidget(QLabel("<b>Ferramentas</b>", styleSheet="font-size:15px;"))
+        tr = QHBoxLayout()
+        tr.setSpacing(12)
+        for name, desc, c1, c2, idx in (("Galeria", "Wallpapers novos", "#FF3B5C", "#B3122E", 1),
+                                        ("Biblioteca", "Seus wallpapers", "#7B5CFF", "#4B2BD6", 2),
+                                        ("Monitores", "Um por tela", "#19C6C6", "#1C6FE0", 3),
+                                        ("Temas", "Cores do app", "#FF9A2E", "#E0482B", 4)):
+            b = QPushButton(f"{name}\n{desc}")
+            b.setMinimumHeight(86)
+            b.setStyleSheet(f"QPushButton {{ text-align:left; padding:14px; border:none; border-radius:14px; color:white;"
+                            f" font-size:14px; font-weight:800;"
+                            f" background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {c1},stop:1 {c2}); }}"
+                            f"QPushButton:hover {{ border:2px solid rgba(255,255,255,0.5); }}")
+            b.clicked.connect(lambda _=False, i=idx: self.go(i))
+            tr.addWidget(b)
+        tl.addLayout(tr)
+        grid.addWidget(tools, 2, 0)
+
+        now = QFrame(objectName="card")
+        nl = QVBoxLayout(now)
+        nl.setContentsMargins(18, 16, 18, 16)
+        nh = QHBoxLayout()
+        nh.addWidget(QLabel("<b>Seu desktop agora</b>", styleSheet="font-size:15px;"))
+        nh.addStretch(1)
+        det = QPushButton("monitores ›")
+        det.setFlat(True)
+        det.setStyleSheet("QPushButton { background: transparent; border: none; color: #8A93A8; padding: 2px; }")
+        det.clicked.connect(lambda: self.go(3))
+        nh.addWidget(det)
+        nl.addLayout(nh)
+        self.now_box = QVBoxLayout()
+        self.now_box.setSpacing(10)
+        nl.addLayout(self.now_box)
+        nl.addStretch(1)
+        grid.addWidget(now, 0, 1, 2, 1)
+
+        ctl = QFrame(objectName="card")
+        cl = QVBoxLayout(ctl)
+        cl.setContentsMargins(18, 16, 18, 16)
+        cl.addWidget(QLabel("<b>Controle rápido</b>", styleSheet="font-size:15px;"))
+        self.home_state = QLabel("", objectName="muted", wordWrap=True)
+        cl.addWidget(self.home_state)
+        cl.addStretch(1)
+        self.home_pause = QPushButton("", objectName="primary")
+        self.home_pause.clicked.connect(lambda: (self.toggle_pause(), self.refresh_home()))
+        cl.addWidget(self.home_pause)
+        grid.addWidget(ctl, 2, 1)
+        grid.setRowStretch(1, 1)
+        v.addLayout(grid, 1)
+        return page
+
+    def _stat_card(self, icon: str, label: str, action=None):
+        card = QFrame(objectName="card")
+        card.setMinimumHeight(110)
+        cv = QVBoxLayout(card)
+        cv.setContentsMargins(18, 16, 18, 16)
+        val = QLabel(f"{icon}  —")
+        val.setStyleSheet("font-size:20px; font-weight:800;")
+        cv.addWidget(val)
+        cv.addWidget(QLabel(label, objectName="muted"))
+        if action:
+            b = QPushButton(action[0])
+            b.clicked.connect(action[1])
+            cv.addWidget(b, 0, Qt.AlignLeft)
+        cv.addStretch(1)
+        return card, val, icon
+
+    def refresh_home(self) -> None:
+        if not hasattr(self, "now_box") or self.pages.currentIndex() != 0 or not self.isVisible():
+            return
+        accent = theme_colors(self.config.data["theme"])[0]
+        self.hello_lbl.setText(self.hello_tpl.replace("{accent}", accent))
+        i = self.license_info
+        _c, val, ic = self.st_lic
+        val.setText(f"{ic}  {i.expiry_text if i else 'Sem licença'}")
+        _c, val, ic = self.st_lib
+        val.setText(f"{ic}  {len(self.config.data['library'])}")
+        _c, val, ic = self.st_gal
+        val.setText(f"{ic}  {len(self.gallery.entries)}")
+
+        while self.now_box.count():
+            w = self.now_box.takeAt(0).widget()
+            if w:
+                w.deleteLater()
+        paused = self.manager.manual_pause or self.manager.battery_paused
+        for m in self.ordered_monitors():
+            path = self.config.data["assignments"].get(m["device"])
+            row = QFrame(objectName="card")
+            rl = QHBoxLayout(row)
+            rl.setContentsMargins(12, 10, 12, 10)
+            th = QLabel()
+            th.setFixedSize(96, 54)
+            if path:
+                th.setPixmap(self.icon_pixmap(path).scaled(96, 54, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            rl.addWidget(th)
+            tv = QVBoxLayout()
+            tv.addWidget(QLabel(f"<b>Monitor {self.monitor_number(m)}</b>  ·  {m['w']}x{m['h']}"))
+            state = "Wallpaper do Windows" if not path else (
+                ("⏸ Pausado" if paused else "▶ Tocando") + f"  ·  {Path(path).stem[:28]}")
+            tv.addWidget(QLabel(state, objectName="muted"))
+            rl.addLayout(tv, 1)
+            self.now_box.addWidget(row)
+        if not self.manager.monitors:
+            self.now_box.addWidget(QLabel("Nenhum monitor detectado.", objectName="muted"))
+        ativos = len(self.manager.windows)
+        motivo = ("pausado por você" if self.manager.manual_pause else
+                  "pausado na bateria (economia)" if self.manager.battery_paused else
+                  "tocando" if ativos else "nenhum wallpaper aplicado")
+        self.home_state.setText(f"{ativos} de {len(self.manager.monitors)} monitor(es) com wallpaper  ·  {motivo}.\n"
+                                "Pausa sozinho em jogos em tela cheia.")
+        self.home_pause.setText("▶  Retomar wallpapers" if self.manager.manual_pause else "⏸  Pausar wallpapers")
+
     # ---------- sidebar ----------
-    def _build_sidebar(self) -> QFrame:
-        bar = QFrame(objectName="sidebar")
-        bar.setFixedWidth(210)
+    def _build_sidebar(self) -> QWidget:
+        bar = HoverSidebar()
         v = QVBoxLayout(bar)
-        v.setContentsMargins(0, 0, 0, 12)
-        v.setSpacing(2)
-        v.addWidget(brand_header())
+        v.setContentsMargins(0, 0, 0, 14)
+        v.setSpacing(4)
+        head = brand_header()
+        for lbl in head.findChildren(QLabel):
+            if lbl.pixmap().isNull():  # textos da marca so com a barra aberta; a logo fica sempre
+                lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+                lbl.hide()
+                bar.extras.append(lbl)
+        v.addWidget(head)
+        v.addSpacing(30)
         self.nav = QButtonGroup(self)
-        for i, name in enumerate(("☁   Galeria", "🖼   Biblioteca", "🖥   Monitores", "⚙   Configurações")):
-            b = QPushButton(name, objectName="nav", checkable=True)
+        for i, name in enumerate(("⌂", "☁", "🖼", "🖥", "⚙")):
+            label = ("Início", "Galeria", "Biblioteca", "Monitores", "Configurações")[i]
+            b = QPushButton(f"{name}     {label}", objectName="nav", checkable=True)
+            b.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+            b.setToolTip(label)
             b.clicked.connect(lambda _=False, i=i: self.pages.setCurrentIndex(i))
             self.nav.addButton(b, i)
             v.addWidget(b)
         self.nav.button(0).setChecked(True)
         v.addStretch(1)
-        self.pause_btn = QPushButton("⏸  Pausar tudo")
+        self.pause_btn = QPushButton("⏸     Pausar tudo", objectName="nav")
+        self.pause_btn.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.pause_btn.clicked.connect(self.toggle_pause)
-        wrap = QHBoxLayout()
-        wrap.setContentsMargins(12, 0, 12, 0)
-        wrap.addWidget(self.pause_btn)
-        v.addLayout(wrap)
-        v.addWidget(QLabel(f"  v{APP_VERSION} • Otimização • Velocidade • Performance", objectName="muted", wordWrap=True))
-        return bar
+        v.addWidget(self.pause_btn)
+        ver = QLabel(f"v{APP_VERSION} • leve • animado", objectName="muted", alignment=Qt.AlignCenter)
+        ver.hide()
+        bar.extras.append(ver)
+        v.addWidget(ver)
+        self.sidebar = bar
+        host = SidebarHost(bar)
+        return host
 
     # ---------- library ----------
     def _build_library(self) -> QWidget:
@@ -2163,8 +2546,7 @@ class MainWindow(QMainWindow):
         target = None if self.config.data["clone_mode"] else self.mon_selected
         idx = self.target.findData(target)
         self.target.setCurrentIndex(max(idx, 0))
-        self.nav.button(1).setChecked(True)
-        self.pages.setCurrentIndex(1)
+        self.go(2)
         self.statusBar().showMessage("Escolha um wallpaper e clique em Aplicar.", 5000)
 
     def remove_selected_monitor(self) -> None:
@@ -2207,8 +2589,7 @@ class MainWindow(QMainWindow):
         self.config.data["setup_devices"] = sorted(m["device"] for m in self.manager.monitors)
         self.config.save()
         self.refresh_monitor_views()
-        self.nav.button(0).setChecked(True)
-        self.pages.setCurrentIndex(0)  # vai direto para a aba de wallpapers
+        self.go(1)  # vai direto para a aba de wallpapers
 
     def refresh_monitor_views(self) -> None:
         current = self.target.currentData()
@@ -2274,6 +2655,17 @@ class MainWindow(QMainWindow):
         self.theme_box.currentIndexChanged.connect(
             lambda _: (self.set_opt("theme", self.theme_box.currentData()), self.apply_theme()))
         form.addRow("Tema", self.theme_box)
+
+        snd = QCheckBox("Sons da interface", checked=d["ui_sounds"])
+        snd.toggled.connect(lambda c: self.set_opt("ui_sounds", c))
+        self.snd_vol = QSlider(Qt.Horizontal, minimum=0, maximum=100, value=d["ui_sound_volume"])
+        self.snd_vol.valueChanged.connect(lambda val: (self.config.data.__setitem__("ui_sound_volume", val),
+                                                       self.sounds.apply_volume()))
+        self.snd_vol.sliderReleased.connect(lambda: (self.config.save(), self.sounds.play("click")))
+        srow = QHBoxLayout()
+        srow.addWidget(snd)
+        srow.addWidget(self.snd_vol, 1)
+        form.addRow("Sons", srow)
 
         glass = QCheckBox("Efeito de transparência (vidro) — reinicie o app para aplicar",
                           checked=d["transparency"])
@@ -2431,7 +2823,7 @@ class MainWindow(QMainWindow):
     def refresh_tray(self) -> None:
         paused = self.manager.manual_pause
         self.t_pause.setText("Retomar" if paused else "Pausar")
-        self.pause_btn.setText("▶  Retomar" if paused else "⏸  Pausar tudo")
+        self.pause_btn.setText("▶     Retomar" if paused else "⏸     Pausar tudo")
         self.t_mute.setText("Ativar som" if self.config.data["muted"] else "Silenciar")
 
     def toggle_pause(self) -> None:
