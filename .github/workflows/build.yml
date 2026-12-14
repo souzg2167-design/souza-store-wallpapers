@@ -35,13 +35,12 @@ jobs:
             cd ..
             cp dist/*.exe out/
           } 2>&1 | tee out/build.log
-      - name: Publish to builds branch
+      - name: Publish release
         if: always()
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          cd out
-          git init -q -b builds
-          git config user.name "SouzaPaper Build"
-          git config user.email "build@souzapaper.local"
-          git add -A && git commit -qm "build ${GITHUB_SHA::7} (${{ steps.build.outcome }})"
-          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" builds
+          gh release delete instalador --yes --cleanup-tag || true
+          gh release create instalador out/* --title "SouzaPaper - Instalador" \
+            --notes "Baixe o SouzaPaper Setup e dê dois cliques para instalar. Build ${GITHUB_SHA::7} (${{ steps.build.outcome }})." --latest
