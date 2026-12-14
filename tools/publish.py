@@ -17,6 +17,7 @@ import logging
 import re
 import shutil
 import subprocess
+import unicodedata
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -51,7 +52,8 @@ def save_catalog(data: dict) -> None:
 
 
 def slug(text: str) -> str:
-    s = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+    plain = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+    s = re.sub(r"[^a-z0-9]+", "-", plain.lower()).strip("-")
     return s[:60] or "wallpaper"
 
 
