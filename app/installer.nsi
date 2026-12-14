@@ -1,7 +1,7 @@
 Unicode true
 !include "MUI2.nsh"
 !define APPNAME "SouzaPaper"
-!define VERSION "2.4.0"
+!define VERSION "2.4.1"
 Name "${APPNAME}"
 OutFile "..\dist\SouzaPaper Setup ${VERSION}.exe"
 InstallDir "$LOCALAPPDATA\Programs\${APPNAME}"
@@ -36,3 +36,7 @@ Section "Uninstall"
   RMDir /r "$INSTDIR"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\SouzaPaper"
 SectionEnd
+Function .onInstSuccess
+  IfSilent 0 +2
+  Exec '"$INSTDIR\SouzaPaper.exe"'
+FunctionEnd

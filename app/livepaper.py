@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import sys
 from ctypes import wintypes
 from logging.handlers import RotatingFileHandler
@@ -18,7 +19,7 @@ if sys.getwindowsversion().build < 10240:
     sys.exit("SouzaPaper requer Windows 10 ou superior.")
 
 import winreg
-from PySide6.QtCore import QObject, QRect, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QObject, QProcess, QRect, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (QColor, QFont, QIcon, QImage, QLinearGradient, QMovie,
                            QPainter, QPainterPath, QPen, QPixmap)
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink
@@ -33,7 +34,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox,
                                QDialog, QFileDialog, QFormLayout, QFrame,
                                QHBoxLayout, QLabel, QLineEdit, QListView,
                                QListWidget, QListWidgetItem, QMainWindow, QMenu,
-                               QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSlider,
+                               QMessageBox, QPlainTextEdit, QProgressBar, QProgressDialog, QPushButton, QSlider,
                                QStackedLayout, QStackedWidget, QSystemTrayIcon,
                                QVBoxLayout, QWidget)
 
@@ -57,7 +58,7 @@ def load_web() -> bool:
     return QWebEngineView is not None
 
 APP_NAME = "SouzaPaper"
-APP_VERSION = "2.4.0"
+APP_VERSION = "2.4.1"
 SERVER_NAME = "SouzaPaper-singleton"
 APP_DIR = Path(os.environ.get("APPDATA", Path.home())) / APP_NAME
 THUMB_DIR = APP_DIR / "thumbs"
@@ -1080,6 +1081,105 @@ class MonitorArrangement(QWidget):
             p.drawRoundedRect(r.adjusted(-1, -1, 1, 1), 11, 11)
 
 
+
+# ======================= Atualizacao automatica =======================
+RELEASE_API = "https://api.github.com/repos/souzg2167-design/souza-store-wallpapers/releases/latest"
+
+
+def version_tuple(v: str) -> tuple:
+    try:
+        return tuple(int(x) for x in v.split("."))
+    except ValueError:
+        return (0,)
+
+
+class Updater(QObject):
+    """Procura instalador novo na Release do GitHub, baixa e instala em silencio por cima."""
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.win = window
+        self.net = QNetworkAccessManager(self)
+        self.busy = False
+
+    def check(self, manual: bool = False) -> None:
+        if self.busy:
+            return
+        self.busy = True
+        req = QNetworkRequest(QUrl(RELEASE_API))
+        req.setRawHeader(b"User-Agent", USER_AGENT)
+        req.setRawHeader(b"Accept", b"application/vnd.github+json")
+        req.setTransferTimeout(20000)
+        reply = self.net.get(req)
+        reply.finished.connect(lambda: self._on_release(reply, manual))
+
+    def _on_release(self, reply, manual: bool) -> None:
+        self.busy = False
+        data = bytes(reply.readAll())
+        ok = reply.error() == QNetworkReply.NoError
+        reply.deleteLater()
+        asset, newest = None, None
+        if ok:
+            try:
+                for a in json.loads(data.decode("utf-8")).get("assets", []):
+                    m = re.search(r"(\d+\.\d+\.\d+)\.exe$", a.get("name", ""))
+                    if m and (newest is None or version_tuple(m.group(1)) > version_tuple(newest)):
+                        asset, newest = a, m.group(1)
+            except (ValueError, AttributeError) as exc:
+                log.warning("Resposta de atualizacao invalida: %s", exc)
+        if not asset or version_tuple(newest) <= version_tuple(APP_VERSION):
+            if manual:
+                QMessageBox.information(self.win, APP_NAME,
+                                        f"Você já está na versão mais nova ({APP_VERSION})." if ok
+                                        else "Não foi possível verificar atualizações. Veja sua internet.")
+            return
+        if QMessageBox.question(self.win, APP_NAME,
+                                f"Nova versão {newest} disponível (você tem {APP_VERSION}).\n\n"
+                                "Atualizar agora? O app fecha, instala e abre sozinho.") != QMessageBox.Yes:
+            return
+        self._download(asset["browser_download_url"], newest)
+
+    def _download(self, url: str, version: str) -> None:
+        dest = Path(os.environ.get("TEMP", str(APP_DIR))) / f"SouzaPaper-Setup-{version}.exe"
+        try:
+            fh = open(dest, "wb")
+        except OSError as exc:
+            QMessageBox.warning(self.win, APP_NAME, f"Não foi possível baixar: {exc}")
+            return
+        self.busy = True
+        req = QNetworkRequest(QUrl(url))
+        req.setRawHeader(b"User-Agent", USER_AGENT)
+        req.setAttribute(QNetworkRequest.RedirectPolicyAttribute, QNetworkRequest.NoLessSafeRedirectPolicy)
+        reply = self.net.get(req)
+        dlg = QProgressDialog(f"Baixando SouzaPaper {version}...", "Cancelar", 0, 0, self.win)
+        dlg.setWindowTitle(APP_NAME)
+        dlg.setMinimumDuration(0)
+        dlg.canceled.connect(reply.abort)
+        reply.readyRead.connect(lambda: fh.write(bytes(reply.readAll())))
+        reply.downloadProgress.connect(lambda got, total: (dlg.setMaximum(max(total, 0)), dlg.setValue(got)))
+
+        def done():
+            fh.write(bytes(reply.readAll()))
+            fh.close()
+            ok = reply.error() == QNetworkReply.NoError
+            err = reply.errorString()
+            reply.deleteLater()
+            dlg.close()
+            self.busy = False
+            if not ok or dest.stat().st_size < 1_000_000:
+                dest.unlink(missing_ok=True)
+                if err and "cancel" not in err.lower():
+                    QMessageBox.warning(self.win, APP_NAME, f"Download da atualização falhou:\n{err}")
+                return
+            log.info("Instalando atualizacao %s", version)
+            if QProcess.startDetached(str(dest), ["/S"]):
+                self.win.quit_app()
+            else:
+                QMessageBox.warning(self.win, APP_NAME, "Não foi possível iniciar o instalador.")
+
+        reply.finished.connect(done)
+
+
 class BannerLabel(QWidget):
     """Banner da Souza Store, preenchendo a area com cantos arredondados."""
 
@@ -1749,6 +1849,8 @@ class MainWindow(QMainWindow):
         self.license_info = new
         self.lic_label.setText(self.license_text())
         self.manager.start()
+        self.updater = Updater(self)
+        QTimer.singleShot(8000, self.updater.check)
         self.bring_to_front()
 
     def license_text(self) -> str:
@@ -2213,6 +2315,9 @@ class MainWindow(QMainWindow):
         self.adm_btn.clicked.connect(self.toggle_admin)
         adm_row.addWidget(self.adm_btn)
         form.addRow("Galeria", adm_row)
+        upd_btn = QPushButton(f"Procurar atualização (versão {APP_VERSION})")
+        upd_btn.clicked.connect(lambda: self.updater.check(manual=True))
+        form.addRow("Atualização", upd_btn)
         self._sync_admin_row()
 
         folder = QPushButton("Abrir pasta de dados e logs")
