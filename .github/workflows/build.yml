@@ -25,7 +25,7 @@ jobs:
             cd app
             pyinstaller --noconfirm --clean --windowed --name SouzaPaper --icon icon.ico \
               --add-data "assets;assets" --add-data "icon.ico;." \
-              --hidden-import gallery_admin --hidden-import monitor_setup --hidden-import license \
+              --hidden-import gallery_admin --hidden-import monitor_setup --hidden-import license --hidden-import home_ui \
               livepaper.py
             ls dist/SouzaPaper
             MK="/c/Program Files (x86)/NSIS/makensis.exe"

@@ -40,6 +40,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox,
 
 from license import LicenseError, LicenseInfo, Licensing
 from gallery_admin import AdminStore, GalleryPublisher
+import home_ui as hui
 from monitor_setup import PORTRAIT, IdentifyOverlay, SetupDialog, normalize_layout
 
 import importlib.util
@@ -58,7 +59,7 @@ def load_web() -> bool:
     return QWebEngineView is not None
 
 APP_NAME = "SouzaPaper"
-APP_VERSION = "2.5.0"
+APP_VERSION = "2.6.0"
 SERVER_NAME = "SouzaPaper-singleton"
 APP_DIR = Path(os.environ.get("APPDATA", Path.home())) / APP_NAME
 THUMB_DIR = APP_DIR / "thumbs"
@@ -2050,158 +2051,207 @@ class MainWindow(QMainWindow):
     def _build_home(self) -> QWidget:
         page = QWidget(objectName="page")
         v = QVBoxLayout(page)
-        v.setContentsMargins(24, 20, 24, 16)
-        v.setSpacing(14)
+        v.setContentsMargins(26, 22, 26, 20)
+        v.setSpacing(16)
 
         head = QHBoxLayout()
         hv = QVBoxLayout()
-        hv.setSpacing(2)
+        hv.setSpacing(4)
         user = os.environ.get("USERNAME") or "Usuário"
-        hello = QLabel(f"Olá, <span style='color:{{accent}}'>{user}</span>!")
-        hello.setObjectName("hello")
-        hello.setStyleSheet("font-size:24px; font-weight:800;")
-        self.hello_lbl, self.hello_tpl = hello, hello.text()
-        hv.addWidget(hello)
+        self.hello_lbl = QLabel()
+        self.hello_tpl = f"Olá, <span style='color:{{accent}}'>{user}</span>!"
+        self.hello_lbl.setStyleSheet("font-size:26px; font-weight:800; background:transparent;")
+        hv.addWidget(self.hello_lbl)
         ver = QHBoxLayout()
+        ver.setSpacing(8)
         ver.addWidget(QLabel("Versão:", objectName="muted"))
         ver.addWidget(QLabel(f"v{APP_VERSION}", objectName="chip"))
         ver.addStretch(1)
         hv.addLayout(ver)
         head.addLayout(hv)
         head.addStretch(1)
-        about = QPushButton("Sobre o programa")
+        about = hui.GlowButton("Sobre o programa", outline=True)
         about.clicked.connect(lambda: QMessageBox.about(
             self, APP_NAME, f"<b>{APP_NAME} {APP_VERSION}</b><br>Wallpapers animados leves para Windows."
             "<br>Pausa sozinho em jogos e na bateria.<br><br>© Souza Store"))
-        head.addWidget(about)
+        head.addWidget(about, 0, Qt.AlignTop)
         v.addLayout(head)
 
         grid = QGridLayout()
-        grid.setSpacing(14)
+        grid.setHorizontalSpacing(18)
+        grid.setVerticalSpacing(18)
         grid.setColumnStretch(0, 3)
         grid.setColumnStretch(1, 2)
+        grid.setRowStretch(1, 1)
 
         stats = QHBoxLayout()
-        stats.setSpacing(14)
+        stats.setSpacing(18)
         self.st_lic = self._stat_card("🛡", "Licença")
-        self.st_lib = self._stat_card("🖼", "Na biblioteca")
-        self.st_gal = self._stat_card("☁", "Na galeria", action=("Ver", lambda: self.go(1)))
+        self.st_lib = self._stat_card("🖼", "Na biblioteca", gold=True)
+        self.st_gal = self._stat_card("☁", "Na galeria", action=("Ver galeria", lambda: self.go(1)))
         for c in (self.st_lic, self.st_lib, self.st_gal):
-            stats.addWidget(c[0])
+            stats.addWidget(c[0], 1)
         grid.addLayout(stats, 0, 0)
 
-        hero = QFrame(objectName="hero")
+        hero = hui.GlowCard(glow="center-right", strength=0.42, hover=False)
+        hero.setMinimumHeight(250)
         hl = QHBoxLayout(hero)
-        hl.setContentsMargins(30, 26, 26, 26)
+        hl.setContentsMargins(34, 28, 30, 28)
         tv = QVBoxLayout()
-        title = QLabel("SOUZA <b>PAPER</b>")
-        title.setStyleSheet("font-size:34px; font-weight:900;")
-        tv.addWidget(title)
-        sub = QLabel("Wallpapers animados no seu desktop, leves de verdade: "
-                     "pausam sozinhos em jogos, janelas maximizadas e na bateria.", wordWrap=True)
-        sub.setStyleSheet("font-size:14px;")
+        tv.setSpacing(10)
+        tv.addStretch(1)
+        self.hero_title = QLabel()
+        self.hero_title.setStyleSheet("font-size:38px; font-weight:900; letter-spacing:1px; background:transparent;")
+        tv.addWidget(self.hero_title)
+        sub = QLabel("Wallpapers animados no seu desktop, leves de verdade.\n"
+                     "Pausam sozinhos em jogos, janelas maximizadas e na bateria.")
+        sub.setStyleSheet("font-size:14px; color:#C9CDD8; background:transparent;")
         tv.addWidget(sub)
-        tv.addSpacing(10)
-        go_btn = QPushButton("Escolher wallpaper")
-        go_btn.setStyleSheet("QPushButton { background: white; color: #0A0A0A; border: none; border-radius: 12px;"
-                             " padding: 13px 26px; font-size: 14px; font-weight: 800; }"
-                             "QPushButton:hover { background: #EDEDED; }")
-        go_btn.clicked.connect(lambda: self.go(1))
-        bl = QHBoxLayout()
-        bl.addWidget(go_btn)
-        bl.addStretch(1)
-        tv.addLayout(bl)
+        tv.addSpacing(14)
+        cta = hui.GlowButton("Escolher wallpaper")
+        cta.setMinimumHeight(54)
+        cta.clicked.connect(lambda: self.go(1))
+        row = QHBoxLayout()
+        row.addWidget(cta)
+        row.addStretch(1)
+        tv.addLayout(row)
         tv.addStretch(1)
         hl.addLayout(tv, 1)
         logo = QLabel()
+        logo.setStyleSheet("background:transparent;")
         lp = QPixmap(str(ASSETS / "logo.png"))
         if not lp.isNull():
-            logo.setPixmap(lp.scaled(170, 170, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-        hl.addWidget(logo)
+            logo.setPixmap(lp.scaled(190, 190, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            hui._shadow(logo, 60, 0, QColor(0, 0, 0, 200))
+        hl.addWidget(logo, 0, Qt.AlignVCenter)
         grid.addWidget(hero, 1, 0)
 
-        tools = QFrame(objectName="card")
+        tools = hui.GlowCard(glow="none", strength=0.0, hover=False)
         tl = QVBoxLayout(tools)
-        tl.setContentsMargins(18, 14, 18, 16)
-        tl.addWidget(QLabel("<b>Ferramentas</b>", styleSheet="font-size:15px;"))
+        tl.setContentsMargins(20, 16, 20, 18)
+        tl.setSpacing(12)
+        th = QHBoxLayout()
+        th.addWidget(QLabel("▦  <b>Ferramentas</b>", styleSheet="font-size:16px; background:transparent;"))
+        th.addStretch(1)
+        tl.addLayout(th)
         tr = QHBoxLayout()
-        tr.setSpacing(12)
-        for name, desc, c1, c2, idx in (("Galeria", "Wallpapers novos", "#FF3B5C", "#B3122E", 1),
-                                        ("Biblioteca", "Seus wallpapers", "#7B5CFF", "#4B2BD6", 2),
-                                        ("Monitores", "Um por tela", "#19C6C6", "#1C6FE0", 3),
-                                        ("Temas", "Cores do app", "#FF9A2E", "#E0482B", 4)):
-            b = QPushButton(f"{name}\n{desc}")
-            b.setMinimumHeight(86)
-            b.setStyleSheet(f"QPushButton {{ text-align:left; padding:14px; border:none; border-radius:14px; color:white;"
-                            f" font-size:14px; font-weight:800;"
-                            f" background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {c1},stop:1 {c2}); }}"
-                            f"QPushButton:hover {{ border:2px solid rgba(255,255,255,0.5); }}")
-            b.clicked.connect(lambda _=False, i=idx: self.go(i))
-            tr.addWidget(b)
+        tr.setSpacing(14)
+        for icon, name, desc, c1, c2, idx in (("☁", "Galeria", "Wallpapers novos", "#FF4D6A", "#B3122E", 1),
+                                              ("🖼", "Biblioteca", "Seus wallpapers", "#8E6BFF", "#4B2BD6", 2),
+                                              ("🖥", "Monitores", "Um por tela", "#22D3C5", "#1C6FE0", 3),
+                                              ("🎨", "Temas", "Cores do app", "#FFB23E", "#E0482B", 4)):
+            t = hui.Tile(icon, name, desc, c1, c2)
+            t.clicked.connect(lambda _=False, i=idx: self.go(i))
+            tr.addWidget(t, 1)
         tl.addLayout(tr)
         grid.addWidget(tools, 2, 0)
 
-        now = QFrame(objectName="card")
+        feat = hui.GlowCard(glow="corner", strength=0.18, hover=False)
+        fl = QVBoxLayout(feat)
+        fl.setContentsMargins(18, 16, 18, 18)
+        fl.setSpacing(12)
+        fh = QHBoxLayout()
+        fh.addWidget(QLabel("✦  <b>Em destaque</b>", styleSheet="font-size:16px; background:transparent;"))
+        fh.addStretch(1)
+        more = QPushButton("ver tudo  ›")
+        more.setCursor(Qt.PointingHandCursor)
+        more.setStyleSheet("QPushButton { background: transparent; border: none; color: #9AA0AE; padding: 2px; }"
+                           "QPushButton:hover { color: white; }")
+        more.clicked.connect(lambda: self.go(1))
+        fh.addWidget(more)
+        fl.addLayout(fh)
+        self.carousel = hui.Carousel()
+        self.carousel.clicked.connect(self.apply_featured)
+        fl.addWidget(self.carousel, 1)
+        grid.addWidget(feat, 0, 1, 2, 1)
+
+        now = hui.GlowCard(glow="corner", strength=0.22, hover=False, border_accent=True)
         nl = QVBoxLayout(now)
-        nl.setContentsMargins(18, 16, 18, 16)
+        nl.setContentsMargins(20, 16, 20, 18)
+        nl.setSpacing(10)
         nh = QHBoxLayout()
-        nh.addWidget(QLabel("<b>Seu desktop agora</b>", styleSheet="font-size:15px;"))
+        nh.addWidget(QLabel("〰  <b>Seu desktop agora</b>", styleSheet="font-size:16px; background:transparent;"))
         nh.addStretch(1)
-        det = QPushButton("monitores ›")
-        det.setFlat(True)
-        det.setStyleSheet("QPushButton { background: transparent; border: none; color: #8A93A8; padding: 2px; }")
+        det = QPushButton("monitores  ›")
+        det.setCursor(Qt.PointingHandCursor)
+        det.setStyleSheet("QPushButton { background: transparent; border: none; color: #9AA0AE; padding: 2px; }"
+                          "QPushButton:hover { color: white; }")
         det.clicked.connect(lambda: self.go(3))
         nh.addWidget(det)
         nl.addLayout(nh)
         self.now_box = QVBoxLayout()
-        self.now_box.setSpacing(10)
+        self.now_box.setSpacing(6)
         nl.addLayout(self.now_box)
         nl.addStretch(1)
-        grid.addWidget(now, 0, 1, 2, 1)
-
-        ctl = QFrame(objectName="card")
-        cl = QVBoxLayout(ctl)
-        cl.setContentsMargins(18, 16, 18, 16)
-        cl.addWidget(QLabel("<b>Controle rápido</b>", styleSheet="font-size:15px;"))
-        self.home_state = QLabel("", objectName="muted", wordWrap=True)
-        cl.addWidget(self.home_state)
-        cl.addStretch(1)
-        self.home_pause = QPushButton("", objectName="primary")
+        self.home_pause = hui.GlowButton("")
         self.home_pause.clicked.connect(lambda: (self.toggle_pause(), self.refresh_home()))
-        cl.addWidget(self.home_pause)
-        grid.addWidget(ctl, 2, 1)
-        grid.setRowStretch(1, 1)
+        nl.addWidget(self.home_pause)
+        grid.addWidget(now, 2, 1)
         v.addLayout(grid, 1)
         return page
 
-    def _stat_card(self, icon: str, label: str, action=None):
-        card = QFrame(objectName="card")
-        card.setMinimumHeight(110)
+    def _stat_card(self, icon: str, label: str, gold: bool = False, action=None):
+        card = hui.GlowCard(glow="corner", strength=0.16 if not gold else 0.0, border_accent=False)
+        if gold:
+            card.setStyleSheet("")
+            card.gold = True
+        card.setMinimumHeight(118)
         cv = QVBoxLayout(card)
         cv.setContentsMargins(18, 16, 18, 16)
-        val = QLabel(f"{icon}  —")
-        val.setStyleSheet("font-size:20px; font-weight:800;")
-        cv.addWidget(val)
-        cv.addWidget(QLabel(label, objectName="muted"))
+        cv.setSpacing(6)
+        top = QHBoxLayout()
+        top.setSpacing(12)
+        top.addWidget(hui.IconBadge(icon, gold=gold))
+        val = QLabel("—")
+        val.setStyleSheet("font-size:22px; font-weight:800; background:transparent;"
+                          + ("color:#F5B53D;" if gold else ""))
+        top.addWidget(val, 1)
+        cv.addLayout(top)
+        cv.addWidget(QLabel(label, objectName="muted", styleSheet="background:transparent;"))
         if action:
-            b = QPushButton(action[0])
+            b = hui.GlowButton(action[0], outline=True)
             b.clicked.connect(action[1])
             cv.addWidget(b, 0, Qt.AlignLeft)
         cv.addStretch(1)
         return card, val, icon
 
+    def featured_items(self) -> list:
+        items = []
+        for path in self.config.data["library"]:
+            tp = thumb_path(path)
+            if tp.exists():
+                items.append((str(tp), Path(path).stem.replace("_", " ").replace("-", " ").title()[:40], path))
+        for wid, w in list(self.gallery.entries.items()):
+            tf = self.gallery._thumb_file(wid)
+            if tf.exists():
+                items.append((str(tf), w.get("title", wid)[:40], f"g:{wid}"))
+        return items[:24]
+
+    def apply_featured(self, key: str) -> None:
+        if key.startswith("g:"):
+            wid = key[2:]
+            item = self.gallery.items.get(wid)
+            if item:
+                self.gallery.grid.setCurrentItem(item)
+                self.go(1)
+                self.gallery.download_selected(True)
+            return
+        if self.manager.apply(None if self.config.data["clone_mode"] else self.target.currentData(), key):
+            self.sounds.play("success")
+            self.statusBar().showMessage(f"Aplicado: {Path(key).name}", 4000)
+
     def refresh_home(self) -> None:
         if not hasattr(self, "now_box") or self.pages.currentIndex() != 0 or not self.isVisible():
             return
-        accent = theme_colors(self.config.data["theme"])[0]
-        self.hello_lbl.setText(self.hello_tpl.replace("{accent}", accent))
+        a, b = theme_colors(self.config.data["theme"])[:2]
+        hui.set_accent(a, b)
+        self.hello_lbl.setText(self.hello_tpl.replace("{accent}", a))
+        self.hero_title.setText(f"SOUZA <span style='color:{a}'>PAPER</span>")
         i = self.license_info
-        _c, val, ic = self.st_lic
-        val.setText(f"{ic}  {i.expiry_text if i else 'Sem licença'}")
-        _c, val, ic = self.st_lib
-        val.setText(f"{ic}  {len(self.config.data['library'])}")
-        _c, val, ic = self.st_gal
-        val.setText(f"{ic}  {len(self.gallery.entries)}")
+        self.st_lic[1].setText(i.expiry_text if i else "Sem licença")
+        self.st_lib[1].setText(str(len(self.config.data["library"])))
+        self.st_gal[1].setText(str(len(self.gallery.entries)))
+        self.carousel.set_items(self.featured_items())
 
         while self.now_box.count():
             w = self.now_box.takeAt(0).widget()
@@ -2210,30 +2260,19 @@ class MainWindow(QMainWindow):
         paused = self.manager.manual_pause or self.manager.battery_paused
         for m in self.ordered_monitors():
             path = self.config.data["assignments"].get(m["device"])
-            row = QFrame(objectName="card")
-            rl = QHBoxLayout(row)
-            rl.setContentsMargins(12, 10, 12, 10)
-            th = QLabel()
-            th.setFixedSize(96, 54)
-            if path:
-                th.setPixmap(self.icon_pixmap(path).scaled(96, 54, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-            rl.addWidget(th)
-            tv = QVBoxLayout()
-            tv.addWidget(QLabel(f"<b>Monitor {self.monitor_number(m)}</b>  ·  {m['w']}x{m['h']}"))
-            state = "Wallpaper do Windows" if not path else (
-                ("⏸ Pausado" if paused else "▶ Tocando") + f"  ·  {Path(path).stem[:28]}")
-            tv.addWidget(QLabel(state, objectName="muted"))
-            rl.addLayout(tv, 1)
-            self.now_box.addWidget(row)
+            dot = "#9AA0AE" if not path else ("#F5B53D" if paused else "#3DDC97")
+            name = Path(path).stem[:26] if path else "Wallpaper do Windows"
+            lbl = QLabel(f"<span style='color:{dot}'>●</span>&nbsp; <b>Monitor {self.monitor_number(m)}</b>"
+                         f" <span style='color:#7D8494'>· {m['w']}x{m['h']}</span><br>"
+                         f"<span style='color:#9AA0AE'>&nbsp;&nbsp;&nbsp;&nbsp;{name}</span>")
+            lbl.setStyleSheet("background:transparent;")
+            self.now_box.addWidget(lbl)
         if not self.manager.monitors:
             self.now_box.addWidget(QLabel("Nenhum monitor detectado.", objectName="muted"))
-        ativos = len(self.manager.windows)
-        motivo = ("pausado por você" if self.manager.manual_pause else
-                  "pausado na bateria (economia)" if self.manager.battery_paused else
-                  "tocando" if ativos else "nenhum wallpaper aplicado")
-        self.home_state.setText(f"{ativos} de {len(self.manager.monitors)} monitor(es) com wallpaper  ·  {motivo}.\n"
-                                "Pausa sozinho em jogos em tela cheia.")
-        self.home_pause.setText("▶  Retomar wallpapers" if self.manager.manual_pause else "⏸  Pausar wallpapers")
+        self.home_pause.setText("▶   Retomar wallpapers" if self.manager.manual_pause else "⏸   Pausar wallpapers")
+        for w in self.findChildren(QWidget):
+            if isinstance(w, (hui.GlowCard, hui.GlowButton, hui.Tile, hui.IconBadge)):
+                w.update()
 
     # ---------- sidebar ----------
     def _build_sidebar(self) -> QWidget:
