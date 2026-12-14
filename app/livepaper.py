@@ -20,7 +20,7 @@ if sys.getwindowsversion().build < 10240:
 import winreg
 from PySide6.QtCore import QObject, QRect, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (QColor, QFont, QIcon, QImage, QLinearGradient, QMovie,
-                           QPainter, QPainterPath, QPixmap)
+                           QPainter, QPainterPath, QPen, QPixmap)
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink
 try:
     from PySide6.QtMultimediaWidgets import QVideoWidget
@@ -39,7 +39,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox,
 
 from license import LicenseError, LicenseInfo, Licensing
 from gallery_admin import AdminStore, GalleryPublisher
-from monitor_setup import PORTRAIT, SetupDialog, normalize_layout
+from monitor_setup import PORTRAIT, IdentifyOverlay, SetupDialog, normalize_layout
 
 import importlib.util
 
@@ -57,7 +57,7 @@ def load_web() -> bool:
     return QWebEngineView is not None
 
 APP_NAME = "SouzaPaper"
-APP_VERSION = "2.3.0"
+APP_VERSION = "2.4.0"
 SERVER_NAME = "SouzaPaper-singleton"
 APP_DIR = Path(os.environ.get("APPDATA", Path.home())) / APP_NAME
 THUMB_DIR = APP_DIR / "thumbs"
@@ -86,7 +86,8 @@ DEFAULT_CONFIG = {"library": [], "assignments": {}, "volume": 50, "muted": True,
                   "pause_on_fullscreen": True, "fit_mode": "fill",
                   "start_minimized": False, "minimize_to_tray": True, "bundled_seen": [], "transparency": True,
                   "pause_on_maximized": True, "pause_on_battery": True, "setup_done": False,
-                  "monitor_layout": {}, "setup_devices": [], "gallery_seen": []}
+                  "monitor_layout": {}, "setup_devices": [], "gallery_seen": [],
+                  "theme": "azul", "monitor_order": [], "clone_mode": False}
 SHELL_CLASSES = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"}
 LICENSE_RECHECK_MS = 6 * 3600 * 1000
 
@@ -884,6 +885,201 @@ QLineEdit, QComboBox, QPlainTextEdit { background: rgba(10, 20, 44, 140); }
 """
 
 
+# ======================= Temas =======================
+# cada tema troca as cores-base do STYLE (azul) pelas dele; aplica na hora, sem reiniciar
+BASE_TOKENS = ("#1E6BFF", "#00B4FF", "#4D8DFF", "#7FB2FF", "#38CFFF", "56,140,255", "30,107,255",
+               "#070B14", "#04060C", "#0A1226", "#05080F", "#0D1628", "#1C2C52", "#1A2440", "#0A2A8A")
+THEMES = {
+    "azul":     ("Azul Souza", BASE_TOKENS),
+    "vermelho": ("Vermelho Sangue", ("#E0243A", "#FF6B4A", "#FF4D63", "#FF8C9A", "#FF9A80", "255,70,90", "224,36,58",
+                                     "#120608", "#0A0304", "#1F0A0E", "#0C0405", "#1E0C10", "#4A1C24", "#3A1A20", "#7A0E1C")),
+    "roxo":     ("Roxo Neon", ("#8B3DFF", "#E040FB", "#A66BFF", "#C9A2FF", "#EE7BFF", "160,90,255", "139,61,255",
+                               "#0C0716", "#06040C", "#160C2A", "#08050F", "#160E2A", "#33205A", "#26193F", "#4A1A9A")),
+    "verde":    ("Verde Matrix", ("#12B76A", "#3DDC97", "#32D583", "#7AE8B5", "#6CF0B4", "40,200,120", "18,183,106",
+                                  "#05100B", "#030A06", "#0A1E14", "#040C08", "#0B1C14", "#1A4030", "#143024", "#0B5A36")),
+    "dourado":  ("Dourado", ("#E0A100", "#FFD24A", "#F0B82E", "#FFD98A", "#FFE38A", "240,180,40", "224,161,0",
+                             "#100C04", "#0A0702", "#1E170A", "#0C0904", "#1C150A", "#44361A", "#332812", "#7A5200")),
+    "rosa":     ("Rosa Sakura", ("#FF4F9A", "#FF9AC8", "#FF6FAE", "#FFB3D4", "#FFB8D8", "255,90,160", "255,79,154",
+                                 "#12070D", "#0A0408", "#200C17", "#0C0509", "#1E0E17", "#4A2036", "#361828", "#8A1E52")),
+    "mono":     ("Preto & Branco", ("#E8E8E8", "#FFFFFF", "#D0D0D0", "#F2F2F2", "#FFFFFF", "200,200,200", "160,160,160",
+                                    "#0A0A0A", "#050505", "#141414", "#080808", "#161616", "#333333", "#262626", "#3A3A3A")),
+}
+
+
+def theme_colors(name: str) -> tuple:
+    return THEMES.get(name, THEMES["azul"])[1]
+
+
+def themed_style(name: str, glass: bool) -> str:
+    css = STYLE + (GLASS_STYLE if glass else "")
+    for old, new in zip(BASE_TOKENS, theme_colors(name)):
+        css = css.replace(old, new)
+    if name == "mono":  # botao primario claro precisa de texto escuro
+        css += ("QPushButton#primary, QPushButton#primary:hover { color: #0A0A0A; }"
+                "QCheckBox::indicator:checked { background: #FFFFFF; }"
+                "QListWidget::item:selected, QPushButton#nav:checked { color: #FFFFFF; }")
+    return css
+
+
+# ======================= Monitores (arrastar) =======================
+class MonitorArrangement(QWidget):
+    """Monitores lado a lado com o wallpaper de cada um. Clique seleciona; arraste para a esquerda/direita reordena."""
+    selected = Signal(str)
+    reordered = Signal(list)
+
+    GAP = 18
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumHeight(300)
+        self.setMouseTracking(True)
+        self.mons = []          # [{device, w, h, portrait, label, pix}]
+        self.current = None
+        self.accent = QColor("#1E6BFF")
+        self.drag = None        # (device, offset_x)
+        self.drag_x = 0
+        self.press_pos = None
+
+    def set_monitors(self, mons: list, current) -> None:
+        self.mons = mons
+        self.current = current if any(m["device"] == current for m in mons) else (mons[0]["device"] if mons else None)
+        self.update()
+
+    def set_accent(self, color: str) -> None:
+        self.accent = QColor(color)
+        self.update()
+
+    def _rects(self) -> list:
+        if not self.mons:
+            return []
+        sizes = []
+        for m in self.mons:
+            w, h = m["w"], m["h"]
+            if m["portrait"] != (h > w):
+                w, h = h, w
+            sizes.append((w, h))
+        avail_w = self.width() - 40 - self.GAP * (len(sizes) - 1)
+        avail_h = self.height() - 40
+        scale = min(avail_w / sum(w for w, _ in sizes), avail_h / max(h for _, h in sizes))
+        total = sum(w for w, _ in sizes) * scale + self.GAP * (len(sizes) - 1)
+        x = (self.width() - total) / 2
+        out = []
+        for (w, h) in sizes:
+            rw, rh = w * scale, h * scale
+            out.append(QRect(int(x), int((self.height() - rh) / 2), int(rw), int(rh)))
+            x += rw + self.GAP
+        return out
+
+    def _hit(self, pos):
+        for m, r in zip(self.mons, self._rects()):
+            if r.contains(pos):
+                return m, r
+        return None, None
+
+    def mousePressEvent(self, e) -> None:
+        m, r = self._hit(e.position().toPoint())
+        if m:
+            self.press_pos = e.position().toPoint()
+            self.drag = (m["device"], self.press_pos.x() - r.x())
+            self.drag_x = r.x()
+            if m["device"] != self.current:
+                self.current = m["device"]
+                self.selected.emit(m["device"])
+            self.update()
+
+    def mouseMoveEvent(self, e) -> None:
+        p = e.position().toPoint()
+        if not self.drag:
+            m, _ = self._hit(p)
+            self.setCursor(Qt.OpenHandCursor if m and len(self.mons) > 1 else Qt.ArrowCursor)
+            return
+        if len(self.mons) < 2 or abs(p.x() - self.press_pos.x()) < 6:
+            return
+        self.setCursor(Qt.ClosedHandCursor)
+        dev, off = self.drag
+        self.drag_x = p.x() - off
+        # reordena ao vivo: o monitor arrastado troca de lugar quando passa do meio do vizinho
+        rects = self._rects()
+        idx = next(i for i, m in enumerate(self.mons) if m["device"] == dev)
+        center = self.drag_x + rects[idx].width() / 2
+        new_idx = idx
+        for i, r in enumerate(rects):
+            if i != idx and r.left() < center < r.right():
+                new_idx = i
+        if new_idx != idx:
+            self.mons.insert(new_idx, self.mons.pop(idx))
+        self.update()
+
+    def mouseReleaseEvent(self, e) -> None:
+        if self.drag:
+            moved = self.press_pos and abs(e.position().toPoint().x() - self.press_pos.x()) >= 6
+            self.drag = None
+            self.setCursor(Qt.OpenHandCursor)
+            if moved:
+                self.reordered.emit([m["device"] for m in self.mons])
+            self.update()
+
+    def paintEvent(self, _e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        rects = self._rects()
+        dragged = None
+        for i, (m, r) in enumerate(zip(self.mons, rects)):
+            if self.drag and m["device"] == self.drag[0]:
+                dragged = (i, m, QRect(int(self.drag_x), r.y() - 8, r.width(), r.height()))
+                p.setPen(QPen(QColor(255, 255, 255, 50), 1.5, Qt.DashLine))
+                p.setBrush(Qt.NoBrush)
+                p.drawRoundedRect(r.adjusted(2, 2, -2, -2), 10, 10)
+                continue
+            self._tile(p, i, m, r)
+        if dragged:
+            self._tile(p, *dragged, lifted=True)
+        p.end()
+
+    def _tile(self, p: QPainter, i: int, m: dict, r: QRect, lifted: bool = False) -> None:
+        path = QPainterPath()
+        path.addRoundedRect(r, 10, 10)
+        p.save()
+        p.setClipPath(path)
+        p.fillRect(r, QColor("#0B0F18"))
+        pix = m.get("pix")
+        if pix and not pix.isNull():
+            s = pix.scaled(r.size(), Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+            p.drawPixmap(r.x() - (s.width() - r.width()) // 2, r.y() - (s.height() - r.height()) // 2, s)
+        else:
+            p.setPen(QColor(255, 255, 255, 70))
+            p.drawText(r, Qt.AlignCenter, "Wallpaper do Windows")
+        grad = QLinearGradient(r.topLeft(), r.bottomLeft())
+        grad.setColorAt(0, QColor(0, 0, 0, 170))
+        grad.setColorAt(0.28, QColor(0, 0, 0, 0))
+        grad.setColorAt(0.72, QColor(0, 0, 0, 0))
+        grad.setColorAt(1, QColor(0, 0, 0, 170))
+        p.fillRect(r, grad)
+        p.setPen(QColor(255, 255, 255, 230))
+        f = QFont(self.font())
+        f.setPointSizeF(8.5)
+        f.setBold(True)
+        p.setFont(f)
+        p.drawText(r.adjusted(8, 6, -8, -6), Qt.AlignLeft | Qt.AlignTop, m["label"])
+        badge = QRect(r.right() - 34, r.bottom() - 34, 26, 26)
+        p.setBrush(self.accent if m["device"] == self.current else QColor(0, 0, 0, 150))
+        p.setPen(Qt.NoPen)
+        p.drawEllipse(badge)
+        f.setPointSizeF(10)
+        p.setFont(f)
+        p.setPen(QColor("#0A0A0A") if m["device"] == self.current and self.accent.lightness() > 180 else QColor("white"))
+        p.drawText(badge, Qt.AlignCenter, str(i + 1))
+        p.restore()
+        sel = m["device"] == self.current
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(self.accent if sel else QColor(255, 255, 255, 45), 3 if sel else 1.2))
+        p.drawRoundedRect(r, 10, 10)
+        if lifted:
+            p.setPen(QPen(QColor(255, 255, 255, 120), 1))
+            p.drawRoundedRect(r.adjusted(-1, -1, 1, 1), 11, 11)
+
+
 class BannerLabel(QWidget):
     """Banner da Souza Store, preenchendo a area com cantos arredondados."""
 
@@ -1500,6 +1696,7 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(980, 700)
         self.setAcceptDrops(True)
         make_glass(self, config.data["transparency"])
+        QTimer.singleShot(0, self.apply_theme)
 
         self.thumbs = Thumbnailer()
         self.thumbs.ready.connect(self.on_thumb_ready)
@@ -1767,22 +1964,125 @@ class MainWindow(QMainWindow):
         v = QVBoxLayout(page)
         v.setContentsMargins(24, 20, 24, 16)
         top = QHBoxLayout()
-        top.addWidget(QLabel("Monitores", objectName="h1"))
+        top.addWidget(QLabel("Escolher monitor", objectName="h1"))
         top.addStretch(1)
+        ident = QPushButton("Identificar")
+        ident.clicked.connect(self.identify_monitors)
+        top.addWidget(ident)
         setup = QPushButton("Configurar meu setup")
         setup.clicked.connect(lambda: self.run_setup(force=True))
         top.addWidget(setup)
         v.addLayout(top)
-        v.addWidget(QLabel("Cada monitor pode ter seu próprio wallpaper.", objectName="muted"))
-        self.mon_box = QVBoxLayout()
-        v.addLayout(self.mon_box)
-        v.addStretch(1)
+
+        self.clone_box = QComboBox()
+        self.clone_box.addItem("Papel de parede diferente em cada monitor", False)
+        self.clone_box.addItem("Clonar papel de parede em todos os monitores", True)
+        self.clone_box.setCurrentIndex(1 if self.config.data["clone_mode"] else 0)
+        self.clone_box.currentIndexChanged.connect(self.on_clone_mode)
+        v.addWidget(self.clone_box)
+        v.addWidget(QLabel("Clique para escolher • arraste para a esquerda ou direita para mudar a ordem",
+                           objectName="muted", alignment=Qt.AlignCenter))
+
+        stage = QFrame(objectName="card")
+        sv = QVBoxLayout(stage)
+        sv.setContentsMargins(10, 10, 10, 10)
+        self.arrange = MonitorArrangement()
+        self.arrange.selected.connect(self.on_monitor_selected)
+        self.arrange.reordered.connect(self.on_monitor_reordered)
+        sv.addWidget(self.arrange)
+        v.addWidget(stage, 1)
+
+        self.mon_info = QLabel("", alignment=Qt.AlignCenter)
+        self.mon_info.setStyleSheet("font-size:15px; font-weight:700;")
+        self.mon_file = QLabel("", objectName="muted", alignment=Qt.AlignCenter)
+        v.addWidget(self.mon_info)
+        v.addWidget(self.mon_file)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        self.mon_change = QPushButton("Alterar papel de parede", objectName="primary")
+        self.mon_change.clicked.connect(self.change_selected_monitor)
+        self.mon_remove = QPushButton("Remover papel de parede")
+        self.mon_remove.clicked.connect(self.remove_selected_monitor)
+        row.addWidget(self.mon_change)
+        row.addWidget(self.mon_remove)
+        row.addStretch(1)
+        v.addLayout(row)
+        self.mon_selected = None
         return page
 
-    def monitor_label(self, i: int, m: dict) -> str:
+    def ordered_monitors(self) -> list:
+        order = self.config.data["monitor_order"]
+        rank = {d: i for i, d in enumerate(order)}
+        return sorted(self.manager.monitors,
+                      key=lambda m: (rank.get(m["device"], len(order)), m["x"], m["y"]))
+
+    def monitor_number(self, m: dict) -> int:
+        return next(i for i, o in enumerate(self.ordered_monitors()) if o["device"] == m["device"]) + 1
+
+    def monitor_label(self, _i: int, m: dict) -> str:
         o = self.config.data["monitor_layout"].get(m["device"], {}).get("orientation")
         pos = " • em pé" if o == PORTRAIT else ""
-        return f"Monitor {i + 1} ({m['w']}x{m['h']}){' • principal' if m['primary'] else ''}{pos}"
+        return f"Monitor {self.monitor_number(m)} ({m['w']}x{m['h']}){' • principal' if m['primary'] else ''}{pos}"
+
+    def on_clone_mode(self, _=None) -> None:
+        clone = bool(self.clone_box.currentData())
+        self.set_opt("clone_mode", clone)
+        if clone:  # clonar: leva o wallpaper do monitor escolhido para todos
+            src = self.config.data["assignments"].get(self.mon_selected or "") or \
+                next(iter(self.config.data["assignments"].values()), None)
+            if src:
+                self.manager.apply(None, src)
+        self.refresh_monitor_views()
+
+    def on_monitor_selected(self, device: str) -> None:
+        self.mon_selected = device
+        self._update_monitor_info()
+
+    def on_monitor_reordered(self, order: list) -> None:
+        self.config.data["monitor_order"] = order
+        self.config.save()
+        self.refresh_monitor_views()
+
+    def _update_monitor_info(self) -> None:
+        m = next((m for m in self.manager.monitors if m["device"] == self.mon_selected), None)
+        has = m is not None
+        self.mon_change.setEnabled(has)
+        if not has:
+            self.mon_info.setText("Nenhum monitor detectado")
+            self.mon_file.setText("")
+            self.mon_remove.setEnabled(False)
+            return
+        path = self.config.data["assignments"].get(m["device"])
+        self.mon_info.setText(self.monitor_label(0, m))
+        self.mon_file.setText(Path(path).name if path else "Wallpaper padrão do Windows")
+        self.mon_remove.setEnabled(bool(path))
+
+    def change_selected_monitor(self) -> None:
+        target = None if self.config.data["clone_mode"] else self.mon_selected
+        idx = self.target.findData(target)
+        self.target.setCurrentIndex(max(idx, 0))
+        self.nav.button(1).setChecked(True)
+        self.pages.setCurrentIndex(1)
+        self.statusBar().showMessage("Escolha um wallpaper e clique em Aplicar.", 5000)
+
+    def remove_selected_monitor(self) -> None:
+        if self.config.data["clone_mode"]:
+            for m in self.manager.monitors:
+                self.manager.clear(m["device"])
+        elif self.mon_selected:
+            self.manager.clear(self.mon_selected)
+
+    def identify_monitors(self) -> None:
+        mons = self.ordered_monitors()
+        self._ident = [IdentifyOverlay(i + 1, m) for i, m in enumerate(mons)]
+        for w in self._ident:
+            w.show()
+
+    def apply_theme(self, name: str = None) -> None:
+        name = name or self.config.data["theme"]
+        QApplication.instance().setStyleSheet(themed_style(name, self.config.data["transparency"]))
+        if hasattr(self, "arrange"):
+            self.arrange.set_accent(theme_colors(name)[0])
 
     # ---------- setup ----------
     def needs_setup(self) -> bool:
@@ -1817,29 +2117,21 @@ class MainWindow(QMainWindow):
         idx = self.target.findData(current)
         self.target.setCurrentIndex(max(idx, 0))
 
-        while self.mon_box.count():
-            w = self.mon_box.takeAt(0).widget()
-            if w:
-                w.deleteLater()
-        for i, m in enumerate(self.manager.monitors):
-            card = QFrame(objectName="card")
-            h = QHBoxLayout(card)
-            h.setContentsMargins(14, 12, 14, 12)
+        mons = []
+        for m in self.ordered_monitors():
+            o = self.config.data["monitor_layout"].get(m["device"], {}).get("orientation")
             path = self.config.data["assignments"].get(m["device"])
-            thumb = QLabel()
-            thumb.setFixedSize(160, 90)
-            pm = self.icon_pixmap(path) if path else placeholder_pixmap("—")
-            thumb.setPixmap(pm.scaled(160, 90, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-            h.addWidget(thumb)
-            info = QVBoxLayout()
-            info.addWidget(QLabel(self.monitor_label(i, m), styleSheet="font-weight:600;"))
-            info.addWidget(QLabel(Path(path).name if path else "Wallpaper padrão do Windows", objectName="muted"))
-            h.addLayout(info, 1)
-            if path:
-                b = QPushButton("Limpar")
-                b.clicked.connect(lambda _=False, d=m["device"]: self.manager.clear(d))
-                h.addWidget(b)
-            self.mon_box.addWidget(card)
+            pm = None
+            if path and thumb_path(path).exists():
+                pm = QPixmap(str(thumb_path(path)))
+            mons.append({"device": m["device"], "w": m["w"], "h": m["h"],
+                         "portrait": o == PORTRAIT if o else m["h"] > m["w"],
+                         "label": f"{m['w']}x{m['h']}" + ("  •  principal" if m["primary"] else ""),
+                         "pix": pm})
+        if self.mon_selected not in [m["device"] for m in mons]:
+            self.mon_selected = mons[0]["device"] if mons else None
+        self.arrange.set_monitors(mons, self.mon_selected)
+        self._update_monitor_info()
         self.update_detail()
 
     # ---------- settings ----------
@@ -1872,6 +2164,14 @@ class MainWindow(QMainWindow):
         self.fit.setCurrentIndex(self.fit.findData(d["fit_mode"]))
         self.fit.currentIndexChanged.connect(lambda _: self.set_opt("fit_mode", self.fit.currentData(), True))
         form.addRow("Ajuste", self.fit)
+
+        self.theme_box = QComboBox()
+        for key, (label, _c) in THEMES.items():
+            self.theme_box.addItem(label, key)
+        self.theme_box.setCurrentIndex(max(self.theme_box.findData(d["theme"]), 0))
+        self.theme_box.currentIndexChanged.connect(
+            lambda _: (self.set_opt("theme", self.theme_box.currentData()), self.apply_theme()))
+        form.addRow("Tema", self.theme_box)
 
         glass = QCheckBox("Efeito de transparência (vidro) — reinicie o app para aplicar",
                           checked=d["transparency"])
