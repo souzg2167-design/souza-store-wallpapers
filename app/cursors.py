@@ -1,5 +1,5 @@
-"""Cursor do mouse: pacotes desenhados pelo proprio app (arte original), gerados como .cur
-com varios tamanhos e aplicados no Windows pelo registro (HKCU\\Control Panel\\Cursors).
+"""Cursor do mouse: galeria de pacotes publicados pelo admin (cursors/index.json no repositorio) e pacotes
+importados pelo usuario (.cur/.ani), aplicados no Windows pelo registro (HKCU\\Control Panel\\Cursors).
 "Voltar ao padrao" restaura exatamente o que o usuario tinha antes."""
 from __future__ import annotations
 
@@ -8,15 +8,19 @@ import json
 import logging
 import re
 import shutil
+import threading
+import time
+import urllib.error
+import urllib.request
+import base64
 import zipfile
-import math
 import struct
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QBuffer, QIODevice, QObject, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QCursor, QFont, QIcon, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import (QButtonGroup, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel,
+from PySide6.QtWidgets import (QButtonGroup, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel,
                                QLineEdit, QMenu, QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
 import ui_v3 as v3
@@ -34,258 +38,8 @@ ROLES = {
 SHOW = ["Arrow", "Hand", "IBeam", "Wait", "AppStarting", "No", "Help", "SizeAll", "SizeWE", "SizeNWSE",
         "Crosshair", "NWPen"]
 
-# pacote: nome, descricao, preenchimento, contorno, destaque, estilo
-PACKS = {
-    "clean_white": ("Clean Branco", "Sem cauda, limpo, contorno preto", "#FFFFFF", "#111111", "#2F7BF5", "clean"),
-    "clean_black": ("Clean Preto", "Sem cauda, escuro, contorno branco", "#111111", "#FFFFFF", "#4CA3FF", "clean"),
-    "neon":        ("Neon", "Escuro com brilho ciano", "#0B0F1A", "#38F0FF", "#FF3BD4", "neon"),
-    "gamer":       ("Gamer Vermelho", "Vermelho forte com contorno preto", "#E5242F", "#0A0A0A", "#FF6A3D", "clean"),
-    "sword":       ("Espada Pixel", "Espada em pixel art no lugar da seta", "#9EE7F2", "#1B1B1B", "#5ED3E6", "pixel"),
-    "gold":        ("Dourado", "Preto com contorno dourado", "#121212", "#E8C26A", "#E8C26A", "clean"),
-    "pink":        ("Rosa", "Rosa suave com coraçãozinho", "#FF8FB8", "#FFFFFF", "#FF4F8B", "cute"),
-}
 SIZES = {"normal": ("Normal", 32), "grande": ("Grande", 48), "enorme": ("Enorme", 64)}
 
-
-# ============================================================ desenho
-def _arrow_path() -> QPainterPath:
-    """Seta sem cauda (formato de dardo com base curva)."""
-    p = QPainterPath(QPointF(4, 3))
-    p.lineTo(24.5, 15.2)
-    p.quadTo(QPointF(16.5, 15.8), QPointF(13.2, 17.6))
-    p.quadTo(QPointF(10.2, 20.6), QPointF(7.6, 26.5))
-    p.closeSubpath()
-    return p
-
-
-def _hand_path() -> QPainterPath:
-    p = QPainterPath()
-    p.addRoundedRect(QRectF(10.5, 2.5, 5.2, 15), 2.6, 2.6)          # indicador
-    p.addRoundedRect(QRectF(15.2, 9.8, 4.6, 9), 2.3, 2.3)
-    p.addRoundedRect(QRectF(19.3, 10.8, 4.4, 8.5), 2.2, 2.2)
-    p.addRoundedRect(QRectF(23.2, 12.2, 4.0, 8), 2.0, 2.0)
-    p.addRoundedRect(QRectF(9.0, 14.5, 18.2, 14.5), 6, 6)           # palma
-    thumb = QPainterPath()
-    thumb.addRoundedRect(QRectF(-2.2, -2.4, 9.5, 4.8), 2.4, 2.4)
-    from PySide6.QtGui import QTransform
-    p.addPath(QTransform().translate(8.5, 19).rotate(-35).map(thumb))
-    return p.simplified()
-
-
-def _dbl(angle: float) -> QPainterPath:
-    """Seta dupla (redimensionar) girada em graus."""
-    from PySide6.QtGui import QTransform
-    p = QPainterPath()
-    p.moveTo(16, 3)
-    p.lineTo(22.5, 10)
-    p.lineTo(18.2, 10)
-    p.lineTo(18.2, 22)
-    p.lineTo(22.5, 22)
-    p.lineTo(16, 29)
-    p.lineTo(9.5, 22)
-    p.lineTo(13.8, 22)
-    p.lineTo(13.8, 10)
-    p.lineTo(9.5, 10)
-    p.closeSubpath()
-    return QTransform().translate(16, 16).rotate(angle).translate(-16, -16).map(p)
-
-
-def _shape(kind: str) -> QPainterPath:
-    if kind in ("arrow", "busy", "help"):
-        return _arrow_path()
-    if kind == "hand":
-        return _hand_path()
-    if kind == "ns":
-        return _dbl(0)
-    if kind == "we":
-        return _dbl(90)
-    if kind == "nwse":
-        return _dbl(-45)
-    if kind == "nesw":
-        return _dbl(45)
-    if kind == "up":
-        p = QPainterPath(QPointF(16, 3))
-        p.lineTo(24, 13)
-        p.lineTo(18.4, 13)
-        p.lineTo(18.4, 29)
-        p.lineTo(13.6, 29)
-        p.lineTo(13.6, 13)
-        p.lineTo(8, 13)
-        p.closeSubpath()
-        return p
-    if kind == "move":
-        p = QPainterPath()
-        p.addPath(_dbl(0))
-        p.addPath(_dbl(90))
-        return p.simplified()
-    if kind == "pen":
-        from PySide6.QtGui import QTransform
-        p = QPainterPath()
-        p.addRoundedRect(QRectF(-3.2, -13, 6.4, 22), 2, 2)
-        tip = QPainterPath(QPointF(-3.2, 9))
-        tip.lineTo(3.2, 9)
-        tip.lineTo(0, 15)
-        tip.closeSubpath()
-        p.addPath(tip)
-        return QTransform().translate(17, 15).rotate(45).map(p.simplified())
-    return QPainterPath()
-
-
-def _pixel_sword(p: QPainter, s: float, fill: QColor, line: QColor) -> None:
-    """Espada em pixel art (desenho proprio), ponta no canto superior esquerdo."""
-    blade = [(1, 1), (2, 1), (1, 2), (2, 2), (3, 2), (2, 3), (3, 3), (4, 3), (3, 4), (4, 4), (5, 4), (4, 5),
-             (5, 5), (6, 5), (5, 6), (6, 6), (7, 6), (6, 7), (7, 7), (8, 7), (7, 8), (8, 8), (9, 8)]
-    guard = [(9, 10), (10, 9), (11, 9), (9, 11), (10, 12), (12, 10)]
-    grip = [(10, 10), (11, 11), (12, 12)]
-    pommel = [(13, 13)]
-    u = s / 16.0
-
-    def px(cells, col):
-        p.setBrush(col)
-        for x, y in cells:
-            p.drawRect(QRectF(x * u, y * u, u, u))
-    p.setPen(Qt.NoPen)
-    edge = []
-    for x, y in blade + guard + grip + pommel:
-        edge += [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)]
-    allc = set(blade + guard + grip + pommel)
-    px([c for c in set(edge) if c not in allc and c[0] >= 0 and c[1] >= 0], line)
-    px(blade, fill)
-    px([(x, y) for x, y in blade if x > y], fill.lighter(135))
-    px(guard, QColor("#6B4A2B"))
-    px(grip, QColor("#3E2A1A"))
-    px(pommel, QColor("#9EE7F2"))
-
-
-def render(pack: str, role: str, size: int) -> QImage:
-    name, _desc, fill, line, accent, style = PACKS[pack]
-    kind = ROLES[role][0]
-    img = QImage(size, size, QImage.Format_ARGB32_Premultiplied)
-    img.fill(Qt.transparent)
-    p = QPainter(img)
-    p.setRenderHint(QPainter.Antialiasing)
-    k = size / 32.0
-    p.scale(k, k)
-    f, ln, ac = QColor(fill), QColor(line), QColor(accent)
-    if style == "pixel" and kind in ("arrow", "busy", "help"):
-        p.resetTransform()
-        _pixel_sword(p, size * 0.9, f, ln)
-        p.scale(k, k)
-        if kind == "busy":
-            p.setPen(QPen(ac, 2.6, Qt.SolidLine, Qt.RoundCap))
-            p.drawArc(QRectF(19, 19, 10, 10), 90 * 16, -270 * 16)
-        p.end()
-        return img
-    if style == "pixel":  # resto do pacote espada: formas limpas em tons da espada
-        f, ln = QColor("#1B1B1B"), QColor("#9EE7F2")
-    stroke = 1.9
-    if kind == "ibeam":
-        for w, c in ((4.2, ln), (2.0, f)):
-            p.setPen(QPen(c, w, Qt.SolidLine, Qt.RoundCap))
-            p.drawLine(QPointF(16, 6), QPointF(16, 26))
-            p.drawLine(QPointF(12, 5), QPointF(20, 5))
-            p.drawLine(QPointF(12, 27), QPointF(20, 27))
-        p.end()
-        return img
-    if kind == "wait":
-        p.setPen(QPen(QColor(ac.red(), ac.green(), ac.blue(), 60), 3.6))
-        p.drawEllipse(QPointF(16, 16), 9.5, 9.5)
-        p.setPen(QPen(ac, 3.6, Qt.SolidLine, Qt.RoundCap))
-        p.drawArc(QRectF(6.5, 6.5, 19, 19), 90 * 16, -250 * 16)
-        p.end()
-        return img
-    if kind == "no":
-        p.setPen(QPen(QColor("#FFFFFF"), 2))
-        p.setBrush(QColor("#E5484D"))
-        p.drawEllipse(QPointF(16, 16), 11, 11)
-        p.setPen(QPen(QColor("#FFFFFF"), 3.2, Qt.SolidLine, Qt.RoundCap))
-        p.drawLine(QPointF(9.5, 16), QPointF(22.5, 16))
-        p.end()
-        return img
-    if kind == "cross":
-        for w, c in ((3.8, ln), (1.8, f)):
-            p.setPen(QPen(c, w, Qt.SolidLine, Qt.RoundCap))
-            p.setBrush(Qt.NoBrush)
-            p.drawEllipse(QPointF(16, 16), 7.5, 7.5)
-            for a, b in (((16, 3), (16, 10)), ((16, 22), (16, 29)), ((3, 16), (10, 16)), ((22, 16), (29, 16))):
-                p.drawLine(QPointF(*a), QPointF(*b))
-        p.setPen(Qt.NoPen)
-        p.setBrush(ln)
-        p.drawEllipse(QPointF(16, 16), 1.6, 1.6)
-        p.end()
-        return img
-    path = _shape(kind)
-    if style == "neon":
-        for w, a in ((6, 40), (4, 70)):
-            p.setPen(QPen(QColor(ln.red(), ln.green(), ln.blue(), a), w, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-            p.drawPath(path)
-    else:  # sombra suave
-        p.save()
-        p.translate(0.6, 1.1)
-        p.setPen(QPen(QColor(0, 0, 0, 60), stroke + 1.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        p.setBrush(QColor(0, 0, 0, 60))
-        p.drawPath(path)
-        p.restore()
-    p.setPen(QPen(ln, stroke, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-    if style == "cute":
-        g = QLinearGradient(0, 0, 0, 30)
-        g.setColorAt(0, f.lighter(112))
-        g.setColorAt(1, f)
-        p.setBrush(g)
-    else:
-        p.setBrush(f)
-    p.drawPath(path)
-    if style == "cute" and kind == "arrow":  # coracaozinho
-        h = QPainterPath()
-        cx, cy, r = 11.5, 14, 2.1
-        h.moveTo(cx, cy + r * 1.6)
-        h.cubicTo(QPointF(cx - r * 2.4, cy), QPointF(cx - r, cy - r * 1.6), QPointF(cx, cy - r * 0.4))
-        h.cubicTo(QPointF(cx + r, cy - r * 1.6), QPointF(cx + r * 2.4, cy), QPointF(cx, cy + r * 1.6))
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor("#FFFFFF"))
-        p.drawPath(h)
-    if kind == "busy":
-        p.setPen(QPen(ac, 2.6, Qt.SolidLine, Qt.RoundCap))
-        p.setBrush(Qt.NoBrush)
-        p.drawArc(QRectF(19, 19, 10, 10), 90 * 16, -270 * 16)
-    if kind == "help":
-        fnt = QFont("Segoe UI")
-        fnt.setPixelSize(12)
-        fnt.setBold(True)
-        p.setFont(fnt)
-        p.setPen(QPen(ln, 1))
-        p.drawText(QRectF(18, 14, 13, 16), Qt.AlignCenter, "?")
-    p.end()
-    return img
-
-
-def write_cur(path: Path, pack: str, role: str, base: int) -> None:
-    """Arquivo .cur com imagens PNG (Windows Vista+) em varios tamanhos."""
-    hx, hy = ROLES[role][1]
-    sizes = sorted({base, int(base * 1.5), base * 2})
-    blobs = []
-    for s in sizes:
-        ba = QByteArray()
-        buf = QBuffer(ba)
-        buf.open(QIODevice.WriteOnly)
-        render(pack, role, s).save(buf, "PNG")
-        blobs.append((s, bytes(ba)))
-    head = struct.pack("<HHH", 0, 2, len(blobs))
-    off = 6 + 16 * len(blobs)
-    entries = b""
-    data = b""
-    for s, png in blobs:
-        k = s / 32.0
-        entries += struct.pack("<BBBBHHII", s % 256, s % 256, 0, 0, int(hx * k), int(hy * k), len(png), off)
-        off += len(png)
-        data += png
-    path.write_bytes(head + entries + data)
-
-
-def preview_cursor(pack: str, role: str = "Arrow", size: int = 32) -> QCursor:
-    hx, hy = ROLES[role][1]
-    k = size / 32.0
-    return QCursor(QPixmap.fromImage(render(pack, role, size)), int(hx * k), int(hy * k))
 
 
 # ============================================================ pacotes importados (.cur/.ani do usuario)
@@ -571,21 +325,6 @@ def apply_imported(store: "Imported", key: str, size_key: str) -> None:
     _notify()
 
 
-def apply_pack(pack: str, size_key: str, folder: Path) -> None:
-    import winreg
-    base = SIZES.get(size_key, SIZES["normal"])[1]
-    dest = folder / pack
-    dest.mkdir(parents=True, exist_ok=True)
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, REG_PATH, 0, winreg.KEY_SET_VALUE) as k:
-        for role in ROLES:
-            f = dest / f"{role}_{base}.cur"
-            write_cur(f, pack, role, base)
-            winreg.SetValueEx(k, role, 0, winreg.REG_EXPAND_SZ, str(f))
-        winreg.SetValueEx(k, "", 0, winreg.REG_SZ, f"SouzaPaper {PACKS[pack][0]}")
-        winreg.SetValueEx(k, "CursorBaseSize", 0, winreg.REG_DWORD, base)
-    _notify()
-
-
 def restore(backup: dict) -> None:
     import winreg
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, REG_PATH, 0, winreg.KEY_SET_VALUE) as k:
@@ -605,32 +344,266 @@ def restore(backup: dict) -> None:
 
 
 # ============================================================ interface
-class PackCard(QPushButton):
-    remove = Signal(str)
 
-    def __init__(self, key: str, store: "Imported | None" = None):
+# ============================================================ galeria de cursores (para todos)
+HUB_OWNER, HUB_REPO, HUB_BRANCH = "souzg2167-design", "souza-store-wallpapers", "main"
+HUB_DIR = "cursors"
+HUB_RAW = f"https://raw.githubusercontent.com/{HUB_OWNER}/{HUB_REPO}/{HUB_BRANCH}/{HUB_DIR}"
+HUB_API = f"https://api.github.com/repos/{HUB_OWNER}/{HUB_REPO}/contents/{HUB_DIR}"
+CELL = 96  # cada cursor no preview.png (faixa horizontal na ordem de SHOW)
+
+
+def _http(url: str, token: str = "", method: str = "GET", body: dict | None = None, timeout: int = 60):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, data=data, method=method)
+    req.add_header("User-Agent", "SouzaPaper")
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+        req.add_header("Accept", "application/vnd.github+json")
+    if data is not None:
+        req.add_header("Content-Type", "application/json")
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+def _gh_explain(exc: Exception) -> str:
+    if isinstance(exc, urllib.error.HTTPError):
+        return {401: "Token recusado pelo GitHub (inválido ou expirado).",
+                403: "O token não tem permissão de escrita.",
+                404: "Não encontrado no GitHub.",
+                409: "A galeria mudou durante o envio. Tente de novo.",
+                422: "O GitHub recusou o arquivo."}.get(exc.code, f"GitHub respondeu HTTP {exc.code}.")
+    return f"Sem conexão: {exc}"
+
+
+def make_preview(store: "Imported", key: str) -> tuple:
+    """Gera a faixa preview.png (12 cursores) e os hotspots relativos (0..1) de cada papel."""
+    img = QImage(CELL * len(SHOW), CELL, QImage.Format_ARGB32)
+    img.fill(Qt.transparent)
+    hot = {}
+    p = QPainter(img)
+    p.setRenderHint(QPainter.SmoothPixmapTransform)
+    for i, role in enumerate(SHOW):
+        src, hx, hy, w = store.image(key, role)
+        if src.isNull():
+            continue
+        sc = src.scaled(CELL, CELL, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        p.drawImage(i * CELL, 0, sc)
+        hot[role] = [round(hx / max(1, src.width()), 4), round(hy / max(1, src.height()), 4)]
+    p.end()
+    buf = QBuffer()
+    buf.open(QIODevice.WriteOnly)
+    img.save(buf, "PNG")
+    return bytes(buf.data()), hot
+
+
+class CursorHub(QObject):
+    """Le/escreve cursors/index.json no repositorio. Rede em thread; resultado volta por sinal."""
+    done = Signal(str, bool, object)  # operacao, ok, dados/mensagem
+
+    def __init__(self, cache: Path):
         super().__init__()
-        self.key = key
+        self.cache = Path(cache)
+        self.cache.mkdir(parents=True, exist_ok=True)
+        self.index = []
+        try:
+            self.index = json.loads((self.cache / "index.json").read_text("utf-8")).get("packs", [])
+        except (OSError, ValueError):
+            pass
+        self.busy = False
+
+    def _run(self, op: str, fn) -> None:
+        if self.busy:
+            self.done.emit(op, False, "Espere a operação anterior terminar.")
+            return
+        self.busy = True
+
+        def work():
+            try:
+                res = fn()
+                ok = True
+            except urllib.error.URLError as exc:
+                res, ok = _gh_explain(exc), False
+            except (OSError, ValueError, KeyError) as exc:
+                res, ok = str(exc), False
+            self.busy = False
+            self.done.emit(op, ok, res)
+        threading.Thread(target=work, daemon=True).start()
+
+    def preview_path(self, pid: str) -> Path:
+        return self.cache / f"{pid}.png"
+
+    def entry(self, pid: str) -> dict | None:
+        return next((e for e in self.index if e["id"] == pid), None)
+
+    # ---- leitura (todos)
+    def refresh(self, token: str = "") -> None:
+        def fn():
+            if token:  # admin ve na hora (a CDN raw demora alguns minutos)
+                meta = json.loads(_http(f"{HUB_API}/index.json?ref={HUB_BRANCH}", token))
+                data = json.loads(base64.b64decode(meta["content"]))
+            else:
+                try:
+                    data = json.loads(_http(f"{HUB_RAW}/index.json?t={int(time.time() // 300)}"))
+                except urllib.error.HTTPError as exc:
+                    if exc.code == 404:
+                        data = {"packs": []}
+                    else:
+                        raise
+            packs = data.get("packs", [])
+            for e in packs:
+                f = self.preview_path(e["id"])
+                if not f.is_file():
+                    try:
+                        f.write_bytes(_http(f"{HUB_RAW}/{e['id']}/preview.png"))
+                    except urllib.error.URLError as exc:
+                        log.warning("preview %s: %s", e["id"], exc)
+            (self.cache / "index.json").write_text(json.dumps({"packs": packs}, ensure_ascii=False), "utf-8")
+            self.index = packs
+            return packs
+        self._run("refresh", fn)
+
+    def download(self, pid: str, store: "Imported") -> None:
+        e = self.entry(pid)
+        if not e:
+            self.done.emit("download", False, "Pacote não encontrado.")
+            return
+
+        def fn():
+            dest = store.root / f"pub_{pid}"
+            tmp = store.root / f"_dl_{pid}"
+            shutil.rmtree(tmp, ignore_errors=True)
+            tmp.mkdir(parents=True)
+            for name in set(e["roles"].values()):
+                if "/" in name or "\\" in name or name.startswith("."):
+                    raise ValueError("nome de arquivo inválido no índice")
+                (tmp / name).write_bytes(_http(f"{HUB_RAW}/{pid}/{urllib.request.quote(name)}"))
+            meta = {"name": e["name"], "roles": e["roles"], "animated": e.get("animated", False),
+                    "author": e.get("author", ""), "link": e.get("link", ""), "pub": pid}
+            (tmp / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), "utf-8")
+            shutil.rmtree(dest, ignore_errors=True)
+            tmp.rename(dest)
+            return pid
+        self._run("download", fn)
+
+    # ---- escrita (admin)
+    def _get_index(self, token: str) -> tuple:
+        try:
+            meta = json.loads(_http(f"{HUB_API}/index.json?ref={HUB_BRANCH}", token))
+            return json.loads(base64.b64decode(meta["content"])), meta["sha"]
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                return {"packs": []}, None
+            raise
+
+    def _put(self, path: str, data: bytes, token: str, msg: str, sha: str | None = None) -> None:
+        body = {"message": msg, "branch": HUB_BRANCH, "content": base64.b64encode(data).decode()}
+        if sha is None:
+            try:  # arquivo ja existe? precisa do sha para substituir
+                sha = json.loads(_http(f"{HUB_API}/{path}?ref={HUB_BRANCH}", token)).get("sha")
+            except urllib.error.HTTPError as exc:
+                if exc.code != 404:
+                    raise
+        if sha:
+            body["sha"] = sha
+        _http(f"{HUB_API}/{path}", token, "PUT", body, timeout=180)
+
+    def publish(self, store: "Imported", key: str, author: str, link: str, token: str) -> None:
+        meta = store.meta(key)
+        folder = store.root / key[4:]
+        png, hot = make_preview(store, key)
+
+        def fn():
+            pid = re.sub(r"[^a-z0-9]+", "-", meta["name"].lower()).strip("-")[:48] or "pacote"
+            index, sha = self._get_index(token)
+            ids = {x["id"] for x in index["packs"]}
+            base, n = pid, 2
+            while pid in ids:
+                pid, n = f"{base}-{n}", n + 1
+            for name in sorted(set(meta["roles"].values())):
+                self._put(f"{pid}/{name}", (folder / name).read_bytes(), token, f"Cursores: {pid}/{name}")
+            self._put(f"{pid}/preview.png", png, token, f"Cursores: {pid} preview")
+            entry = {"id": pid, "name": meta["name"], "author": author, "link": link,
+                     "animated": meta.get("animated", False), "roles": meta["roles"], "hot": hot,
+                     "added": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+            index["packs"].insert(0, entry)
+            self._put("index.json", json.dumps(index, ensure_ascii=False, indent=1).encode("utf-8"), token,
+                      f"Cursores: + {meta['name']}", sha)
+            self.preview_path(pid).write_bytes(png)
+            self.index = index["packs"]
+            (self.cache / "index.json").write_text(json.dumps(index, ensure_ascii=False), "utf-8")
+            return pid
+        self._run("publish", fn)
+
+    def unpublish(self, pid: str, token: str) -> None:
+        def fn():
+            index, sha = self._get_index(token)
+            index["packs"] = [x for x in index["packs"] if x["id"] != pid]
+            self._put("index.json", json.dumps(index, ensure_ascii=False, indent=1).encode("utf-8"), token,
+                      f"Cursores: remove {pid}", sha)
+            self.index = index["packs"]
+            (self.cache / "index.json").write_text(json.dumps(index, ensure_ascii=False), "utf-8")
+            return pid
+        self._run("unpublish", fn)
+
+
+class Library:
+    """Uma fonte de imagens para qualquer pacote: 'imp:<pasta>' local ou 'pub:<id>' da galeria."""
+
+    def __init__(self, store: "Imported", hub: CursorHub):
+        self.store, self.hub = store, hub
+        self._strips = {}
+
+    def local_key(self, key: str) -> str | None:
         if key.startswith("imp:"):
-            meta = store.meta(key)
-            self.label = (meta.get("name", ""), ("Animado · " if meta.get("animated") else "") + "Seu pacote")
-            self.icons = [_imp_pixmap(store.image(key, r)[0], 64) for r in ("Arrow", "Hand", "IBeam", "Wait")]
-            self.setContextMenuPolicy(Qt.CustomContextMenu)
-            self.customContextMenuRequested.connect(self._menu)
-        else:
-            self.label = PACKS[key][:2]
-            self.icons = [QPixmap.fromImage(render(key, r, 64)) for r in ("Arrow", "Hand", "IBeam", "Wait")]
+            return key if (self.store.root / key[4:] / "meta.json").is_file() else None
+        if key.startswith("pub:"):
+            k = "imp:pub_" + key[4:]
+            return k if (self.store.root / k[4:] / "meta.json").is_file() else None
+        return None
+
+    def name(self, key: str) -> str:
+        if key.startswith("pub:"):
+            e = self.hub.entry(key[4:])
+            return e["name"] if e else self.store.meta("imp:pub_" + key[4:]).get("name", "")
+        return self.store.meta(key).get("name", "") if key else ""
+
+    def image(self, key: str, role: str) -> tuple:
+        lk = self.local_key(key)
+        if lk:
+            return self.store.image(lk, role)
+        if key.startswith("pub:"):
+            pid = key[4:]
+            if pid not in self._strips:
+                self._strips[pid] = QImage(str(self.hub.preview_path(pid)))
+            strip = self._strips[pid]
+            e = self.hub.entry(pid) or {}
+            if strip.isNull() or role not in SHOW:
+                return QImage(), 0, 0, 32
+            cell = strip.copy(SHOW.index(role) * CELL, 0, CELL, CELL)
+            hx, hy = (e.get("hot", {}).get(role) or [0, 0])
+            return cell, int(hx * CELL), int(hy * CELL), CELL
+        return QImage(), 0, 0, 32
+
+    def forget(self, key: str) -> None:
+        self._strips.pop(key[4:], None)
+
+
+
+class PackCard(QPushButton):
+    menu_req = Signal(str, object)
+
+    def __init__(self, key: str, lib: Library, sub: str):
+        super().__init__()
+        self.key, self.lib, self.sub = key, lib, sub
         self.setCheckable(True)
         self.setCursor(Qt.PointingHandCursor)
         self.setFixedHeight(112)
         self.setMinimumWidth(170)
         self.setStyleSheet("QPushButton { background: transparent; border: none; }")
-
-    def _menu(self, pos) -> None:
-        m = QMenu(self)
-        a = m.addAction("Remover este pacote")
-        if m.exec(self.mapToGlobal(pos)) is a:
-            self.remove.emit(self.key)
+        self.icons = [_imp_pixmap(lib.image(key, r)[0], 64) for r in ("Arrow", "Hand", "IBeam", "Wait")]
+        self.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.customContextMenuRequested.connect(lambda pos: self.menu_req.emit(self.key, self.mapToGlobal(pos)))
 
     def paintEvent(self, _e) -> None:
         p = QPainter(self)
@@ -647,63 +620,58 @@ class PackCard(QPushButton):
         p.setPen(Qt.NoPen)
         p.setBrush(g)
         p.drawRoundedRect(bg, 11, 11)
-        n = len(self.icons)
-        step = bg.width() / n
+        step = bg.width() / len(self.icons)
         for i, pm in enumerate(self.icons):
-            if pm.isNull():
-                continue
-            p.drawPixmap(QRectF(bg.x() + i * step + step / 2 - 18, bg.y() + 10, 36, 36), pm, QRectF(pm.rect()))
-        p.setPen(QColor("#EEF1F8"))
+            if not pm.isNull():
+                p.drawPixmap(QRectF(bg.x() + i * step + step / 2 - 18, bg.y() + 10, 36, 36), pm, QRectF(pm.rect()))
         f = QFont(self.font())
         f.setPixelSize(14)
         f.setBold(True)
         p.setFont(f)
+        p.setPen(QColor("#EEF1F8"))
         p.drawText(QRectF(r.x() + 12, bg.bottom() + 6, r.width() - 20, 20), Qt.AlignLeft | Qt.AlignVCenter,
-                   p.fontMetrics().elidedText(self.label[0], Qt.ElideRight, int(r.width() - 20)))
+                   p.fontMetrics().elidedText(self.lib.name(self.key), Qt.ElideRight, int(r.width() - 20)))
         f.setPixelSize(11)
         f.setBold(False)
         p.setFont(f)
         p.setPen(QColor(v3.MUTED))
         p.drawText(QRectF(r.x() + 12, bg.bottom() + 24, r.width() - 20, 18), Qt.AlignLeft | Qt.AlignVCenter,
-                   self.label[1])
+                   p.fontMetrics().elidedText(self.sub, Qt.ElideRight, int(r.width() - 20)))
         p.end()
 
 
 class CursorStage(QWidget):
     """Area de teste: passe o mouse e veja o cursor; mostra todos os cursores do pacote."""
+    NAMES = {"Arrow": "Normal", "Hand": "Link", "IBeam": "Texto", "Wait": "Ocupado", "AppStarting": "Carregando",
+             "No": "Bloqueado", "Help": "Ajuda", "SizeAll": "Mover", "SizeWE": "Largura",
+             "SizeNWSE": "Diagonal", "Crosshair": "Precisão", "NWPen": "Caneta"}
 
-    def __init__(self, store: "Imported"):
+    def __init__(self, lib: Library):
         super().__init__()
-        self.store = store
-        self.pack = "clean_white"
+        self.lib = lib
+        self.pack = ""
         self.size = 32
-        self.icons = []
+        self.icons = {}
         self.setMinimumHeight(300)
         self.setMouseTracking(True)
 
     def set_pack(self, pack: str, size: int) -> None:
         self.pack, self.size = pack, size
-        if pack.startswith("imp:"):
-            self.icons = [(r, _imp_pixmap(self.store.image(pack, r)[0], 96)) for r in SHOW]
-        else:
-            self.icons = [(r, QPixmap.fromImage(render(pack, r, 96))) for r in SHOW]
+        self.icons = {r: _imp_pixmap(self.lib.image(pack, r)[0], 96) for r in SHOW} if pack else {}
         self.setCursor(self._cursor("Arrow"))
         self.update()
 
     def mouseMoveEvent(self, e) -> None:
-        y = e.position().y()
-        cells = self._cells()
-        for role, rc in cells:
+        for role, rc in self._cells():
             if rc.contains(e.position()):
                 self.setCursor(self._cursor(role))
                 return
-        if y >= 0:
-            self.setCursor(self._cursor("Arrow"))
+        self.setCursor(self._cursor("Arrow"))
 
     def _cursor(self, role: str) -> QCursor:
-        if not self.pack.startswith("imp:"):
-            return preview_cursor(self.pack, role, self.size)
-        img, hx, hy, w = self.store.image(self.pack, role)
+        if not self.pack:
+            return QCursor(Qt.ArrowCursor)
+        img, hx, hy, _w = self.lib.image(self.pack, role)
         if img.isNull():
             return QCursor(Qt.ArrowCursor)
         k = self.size / max(1, img.width())
@@ -712,10 +680,9 @@ class CursorStage(QWidget):
 
     def _cells(self) -> list:
         r = QRectF(self.rect()).adjusted(16, 70, -16, -16)
-        cols = 6
-        cw = r.width() / cols
+        cw = r.width() / 6
         ch = min(110.0, r.height() / 2)
-        return [(role, QRectF(r.x() + (i % cols) * cw + 4, r.y() + (i // cols) * ch + 4, cw - 8, ch - 8))
+        return [(role, QRectF(r.x() + (i % 6) * cw + 4, r.y() + (i // 6) * ch + 4, cw - 8, ch - 8))
                 for i, role in enumerate(SHOW)]
 
     def paintEvent(self, _e) -> None:
@@ -730,30 +697,62 @@ class CursorStage(QWidget):
         clip = QPainterPath()
         clip.addRoundedRect(r, 18, 18)
         p.fillPath(clip, g)
-        p.setPen(QColor(255, 255, 255, 230))
         f = QFont(self.font())
         f.setPixelSize(13)
         f.setBold(True)
         p.setFont(f)
+        p.setPen(QColor(255, 255, 255, 230))
+        if not self.pack:
+            p.drawText(r, Qt.AlignCenter, "Escolha um pacote à esquerda para ver os cursores aqui")
+            p.end()
+            return
         p.drawText(QRectF(r.x() + 20, r.y() + 16, r.width() - 40, 22), Qt.AlignLeft,
                    "Passe o mouse por aqui para testar · cada quadrado mostra um cursor")
-        names = {"Arrow": "Normal", "Hand": "Link", "IBeam": "Texto", "Wait": "Ocupado", "AppStarting": "Carregando",
-                 "No": "Bloqueado", "Help": "Ajuda", "SizeAll": "Mover", "SizeWE": "Largura",
-                 "SizeNWSE": "Diagonal", "Crosshair": "Precisão", "NWPen": "Caneta"}
         f.setPixelSize(11)
         p.setFont(f)
-        icons = dict(self.icons)
         for role, rc in self._cells():
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(255, 255, 255, 28))
             p.drawRoundedRect(rc, 14, 14)
-            pm = icons.get(role)
-            if pm and not pm.isNull():
-                s = min(52.0, rc.height() - 30)
-                p.drawPixmap(QRectF(rc.center().x() - s / 2, rc.y() + 10, s, s), pm, QRectF(pm.rect()))
+            pm = self.icons.get(role)
+            if pm is not None and not pm.isNull():
+                sz = min(52.0, rc.height() - 30)
+                p.drawPixmap(QRectF(rc.center().x() - sz / 2, rc.y() + 10, sz, sz), pm, QRectF(pm.rect()))
             p.setPen(QColor(255, 255, 255, 220))
-            p.drawText(QRectF(rc.x(), rc.bottom() - 24, rc.width(), 18), Qt.AlignCenter, names.get(role, role))
+            p.drawText(QRectF(rc.x(), rc.bottom() - 24, rc.width(), 18), Qt.AlignCenter, self.NAMES.get(role, role))
         p.end()
+
+
+class PublishDialog(QDialog):
+    def __init__(self, parent, name: str):
+        super().__init__(parent)
+        self.setWindowTitle("Publicar para todos")
+        self.setMinimumWidth(420)
+        lay = QVBoxLayout(self)
+        lay.setSpacing(8)
+        t = QLabel(f"<b>{name}</b> vai aparecer na Galeria de todos os usuários.", wordWrap=True)
+        lay.addWidget(t)
+        self.author = QLineEdit(placeholderText="Autor do pacote (obrigatório)")
+        self.link = QLineEdit(placeholderText="Link de onde veio (obrigatório)")
+        lay.addWidget(self.author)
+        lay.addWidget(self.link)
+        note = QLabel("Publique só pacotes cuja licença permite redistribuir ou que o autor autorizou.",
+                      wordWrap=True, objectName="muted")
+        note.setStyleSheet("font-size: 11px;")
+        lay.addWidget(note)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        cancel = QPushButton("Cancelar")
+        cancel.clicked.connect(self.reject)
+        self.ok = QPushButton("Publicar", objectName="primary")
+        self.ok.setEnabled(False)
+        self.ok.clicked.connect(self.accept)
+        row.addWidget(cancel)
+        row.addWidget(self.ok)
+        lay.addLayout(row)
+        for w in (self.author, self.link):
+            w.textChanged.connect(lambda _t: self.ok.setEnabled(
+                bool(self.author.text().strip()) and self.link.text().strip().startswith(("http://", "https://"))))
 
 
 class MousePage(QWidget):
@@ -763,13 +762,23 @@ class MousePage(QWidget):
         super().__init__()
         self.main = main
         self.folder = Path(folder)
-        cfg = main.config.data.setdefault("cursor", {"pack": "clean_white", "size": "normal", "active": "",
-                                                      "backup": None})
+        cfg = main.config.data.setdefault("cursor", {})
+        cfg.setdefault("size", "normal")
+        cfg.setdefault("active", "")
+        cfg.setdefault("backup", None)
+        if not str(cfg.get("pack", "")).startswith(("imp:", "pub:")):
+            cfg["pack"] = ""  # pacotes desenhados antigos foram retirados
+        if not str(cfg.get("active", "")).startswith(("imp:", "pub:")):
+            cfg["active"] = "old" if cfg.get("active") else ""
+        self.store = Imported(self.folder)
+        self.hub = CursorHub(self.folder / "galeria")
+        self.lib = Library(self.store, self.hub)
+        self.hub.done.connect(self._hub_done, Qt.QueuedConnection)
+
         root = QHBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(16)
 
-        self.store = Imported(self.folder)
         left = QFrame(objectName="card")
         left.setFixedWidth(430)
         lv = QVBoxLayout(left)
@@ -808,7 +817,6 @@ class MousePage(QWidget):
         lv.addWidget(self.scroll, 1)
         self.grp = QButtonGroup(self)
         self.cards = {}
-        self._build_list()
         root.addWidget(left)
 
         right = QFrame(objectName="card")
@@ -818,7 +826,10 @@ class MousePage(QWidget):
         self.title = QLabel("")
         self.title.setStyleSheet("font-size: 20px; font-weight: 800; background: transparent;")
         rv.addWidget(self.title)
-        self.stage = CursorStage(self.store)
+        self.credit = QLabel("", objectName="muted", openExternalLinks=True)
+        self.credit.setStyleSheet("font-size: 12px; background: transparent;")
+        rv.addWidget(self.credit)
+        self.stage = CursorStage(self.lib)
         rv.addWidget(self.stage, 1)
         row = QHBoxLayout()
         row.setSpacing(6)
@@ -846,7 +857,7 @@ class MousePage(QWidget):
         self.apply_btn = QPushButton("  Aplicar cursor", objectName="primary")
         self.apply_btn.setIcon(QIcon(v3.icon_pixmap("sparkle", "#FFFFFF", 16)))
         self.apply_btn.setFixedHeight(48)
-        self.apply_btn.setMinimumWidth(190)
+        self.apply_btn.setMinimumWidth(200)
         self.apply_btn.setCursor(Qt.PointingHandCursor)
         self.apply_btn.setStyleSheet("QPushButton#primary { border-radius: 24px; font-size: 14px; }")
         self.apply_btn.clicked.connect(self.apply)
@@ -856,65 +867,157 @@ class MousePage(QWidget):
         self.status.setStyleSheet("font-size: 12px; background: transparent;")
         rv.addWidget(self.status)
         root.addWidget(right, 1)
+        self._build_list()
         self._refresh()
+        QTimer.singleShot(400, self.refresh_gallery)
+        self.timer = QTimer(self, interval=20 * 60 * 1000, timeout=self.refresh_gallery)
+        self.timer.start()
 
+    # ------------------------------------------------ dados
     @property
     def cfg(self) -> dict:
         return self.main.config.data["cursor"]
 
+    def _token(self) -> str:
+        g = getattr(self.main, "gallery", None)
+        try:
+            return g.admin.token() if g is not None else ""
+        except Exception:  # noqa: BLE001 - token ilegivel = sem admin
+            return ""
+
+    def refresh_gallery(self) -> None:
+        self.hub.refresh(self._token())
+
+    def _mine(self) -> list:
+        return [k for k, m in self.store.packs() if not m.get("pub")]
+
+    # ------------------------------------------------ lista
     def _section(self, text: str) -> None:
         lb = QLabel(text)
-        lb.setStyleSheet("background: transparent; font-size: 12px; font-weight: 700; color: %s;" % QColor(v3.MUTED).name())
+        lb.setStyleSheet("background: transparent; font-size: 12px; font-weight: 700; color: %s;"
+                         % QColor(v3.MUTED).name())
         self.list_lay.addWidget(lb)
 
-    def _build_list(self) -> None:
+    def _hint(self, text: str) -> None:
+        h = QLabel(text, wordWrap=True)
+        h.setStyleSheet("background: rgba(255,255,255,0.06); border-radius: 12px; padding: 10px; font-size: 12px;")
+        self.list_lay.addWidget(h)
+
+    def _clear(self) -> None:
+        for b in list(self.grp.buttons()):
+            self.grp.removeButton(b)
         while self.list_lay.count():
             it = self.list_lay.takeAt(0)
+            lay = it.layout()
+            if lay is not None:
+                while lay.count():
+                    w = lay.takeAt(0).widget()
+                    if w is not None:
+                        w.hide()
+                        w.setParent(None)
+                        w.deleteLater()
             w = it.widget()
             if w is not None:
                 w.hide()
                 w.setParent(None)
                 w.deleteLater()
-            elif it.layout() is not None:
-                lay = it.layout()
-                while lay.count():
-                    ww = lay.takeAt(0).widget()
-                    if ww is not None:
-                        self.grp.removeButton(ww)
-                        ww.hide()
-                        ww.setParent(None)
-                        ww.deleteLater()
         self.cards = {}
-        mine = [k for k, _m in self.store.packs()]
-        if self.cfg["pack"].startswith("imp:") and self.cfg["pack"] not in mine:
-            self.cfg["pack"] = "clean_white"
-        groups = []
-        if mine:
-            groups.append(("SEUS PACOTES · botão direito para remover", mine))
+
+    def _grid(self, items: list) -> None:
+        grid = QGridLayout()
+        grid.setSpacing(8)
+        for i, (key, sub) in enumerate(items):
+            c = PackCard(key, self.lib, sub)
+            c.setChecked(self.cfg["pack"] == key)
+            c.clicked.connect(lambda _c=False, k=key: self._pick(k))
+            c.menu_req.connect(self._menu)
+            self.grp.addButton(c)
+            grid.addWidget(c, i // 2, i % 2)
+            self.cards[key] = c
+        if len(items) % 2:
+            ph = QWidget()
+            ph.setMinimumWidth(170)
+            grid.addWidget(ph, len(items) // 2, 1)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        self.list_lay.addLayout(grid)
+
+    def _build_list(self) -> None:
+        self._clear()
+        admin = bool(self._token())
+        self._section("GALERIA SOUZAPAPER")
+        if self.hub.index:
+            items = []
+            for e in self.hub.index:
+                key = "pub:" + e["id"]
+                sub = ("Baixado · " if self.lib.local_key(key) else "") + f"por {e.get('author', '?')}"
+                items.append((key, sub))
+            self._grid(items)
         else:
-            hint = QLabel("Tem cursores baixados? Clique em <b>Importar</b> e escolha o .zip ou a pasta. "
-                          "O app encontra todos os pacotes sozinho.", wordWrap=True)
-            hint.setStyleSheet("background: rgba(255,255,255,0.06); border-radius: 12px; padding: 10px;"
-                               "font-size: 12px;")
-            self.list_lay.addWidget(hint)
-        groups.append(("DO SOUZAPAPER", list(PACKS)))
-        for title, keys in groups:
-            self._section(title)
-            grid = QGridLayout()
-            grid.setSpacing(8)
-            for i, key in enumerate(keys):
-                c = PackCard(key, self.store)
-                c.setChecked(self.cfg["pack"] == key)
-                c.clicked.connect(lambda _c=False, k=key: self._pick(k))
-                c.remove.connect(self.remove_pack)
-                self.grp.addButton(c)
-                grid.addWidget(c, i // 2, i % 2)
-                self.cards[key] = c
-            self.list_lay.addLayout(grid)
+            self._hint("Nenhum pacote publicado ainda." + (" Importe um pacote e clique nele com o botão direito"
+                                                            " → Publicar para todos." if admin else ""))
+        mine = self._mine()
+        self._section("SEUS PACOTES" + (" · botão direito: publicar / remover" if admin and mine
+                                         else " · botão direito para remover" if mine else ""))
+        if mine:
+            self._grid([(k, ("Animado · " if self.store.meta(k).get("animated") else "") + "Só neste PC")
+                        for k in mine])
+        else:
+            self._hint("Tem cursores baixados? Clique em <b>Importar</b> e escolha o .zip ou a pasta. "
+                       "O app encontra todos os pacotes sozinho.")
+        valid = set(self.cards)
+        if self.cfg["pack"] and self.cfg["pack"] not in valid:
+            self.cfg["pack"] = ""
         self.list_lay.addStretch(1)
 
-    def _name(self, key: str) -> str:
-        return self.store.meta(key).get("name", "") if key.startswith("imp:") else PACKS[key][0]
+    def _menu(self, key: str, pos) -> None:
+        m = QMenu(self)
+        admin = bool(self._token())
+        acts = {}
+        if key.startswith("imp:"):
+            if admin:
+                acts[m.addAction("Publicar para todos…")] = lambda: self.publish(key)
+            acts[m.addAction("Remover deste PC")] = lambda: self.remove_pack(key)
+        else:
+            if self.lib.local_key(key):
+                acts[m.addAction("Apagar download")] = lambda: self.remove_pack(self.lib.local_key(key))
+            if admin:
+                acts[m.addAction("Remover da galeria (de todos)")] = lambda: self.unpublish(key)
+        if not acts:
+            return
+        a = m.exec(pos)
+        if a in acts:
+            acts[a]()
+
+    # ------------------------------------------------ acoes
+    def _pick(self, key: str) -> None:
+        self.cfg["pack"] = key
+        self.main.config.save()
+        self._refresh()
+
+    def _size(self, key: str) -> None:
+        self.cfg["size"] = key
+        self.main.config.save()
+        self._refresh()
+
+    def _refresh(self) -> None:
+        pack = self.cfg["pack"]
+        name = self.lib.name(pack) if pack else "Cursor do mouse"
+        self.title.setText(name + ("  ·  em uso" if pack and self.cfg.get("active") == pack else ""))
+        credit = ""
+        if pack.startswith("pub:"):
+            e = self.hub.entry(pack[4:]) or self.store.meta("imp:pub_" + pack[4:])
+            if e.get("author"):
+                link = e.get("link", "")
+                credit = f"por {e['author']}" + (f" · <a style='color:#8FB8F0' href='{link}'>origem</a>"
+                                                 if link.startswith(("http://", "https://")) else "")
+        self.credit.setText(credit)
+        self.credit.setVisible(bool(credit))
+        self.stage.set_pack(pack, SIZES[self.cfg["size"]][1])
+        self.reset_btn.setVisible(bool(self.cfg.get("active")))
+        need_dl = pack.startswith("pub:") and not self.lib.local_key(pack)
+        self.apply_btn.setText("  Baixar e aplicar" if need_dl else "  Aplicar cursor")
+        self.apply_btn.setEnabled(bool(pack) and not self.hub.busy)
 
     def import_pack(self, as_zip: bool) -> None:
         if as_zip:
@@ -924,13 +1027,13 @@ class MousePage(QWidget):
         if not path:
             return
         pwd = None
-        for _try in range(3):
+        for _try in range(4):
             try:
                 made = self.store.import_path(Path(path), pwd)
                 break
             except RuntimeError as exc:  # zip com senha
-                if "password" not in str(exc).lower() and "encrypted" not in str(exc).lower() \
-                        and "bad password" not in str(exc).lower():
+                low = str(exc).lower()
+                if "password" not in low and "encrypted" not in low:
                     self.status.setText(f"Não consegui importar: {exc}")
                     return
                 pwd, ok = QInputDialog.getText(self, "Zip com senha",
@@ -950,56 +1053,99 @@ class MousePage(QWidget):
         if not made:
             self.status.setText("Não achei nenhum cursor (.cur ou .ani) aí.")
             return
-        self.cfg["pack"] = "imp:" + sorted(self.store.root.iterdir(), key=lambda x: x.stat().st_mtime)[-1].name
+        mine = self._mine()
+        self.cfg["pack"] = mine[0] if mine else ""
         self.main.config.save()
         self._build_list()
-        self.status.setText(f"{len(made)} pacote(s) importado(s). Escolha um e clique em Aplicar cursor.")
+        self.status.setText(f"{len(made)} pacote(s) importado(s) em Seus pacotes.")
         self.main.sounds.play("success")
         self._refresh()
 
     def remove_pack(self, key: str) -> None:
-        if self.cfg.get("active") == key:
+        pub = self.store.meta(key).get("pub")
+        sel = "pub:" + pub if pub else key
+        if self.cfg.get("active") in (key, sel):
             self.status.setText("Esse pacote está em uso. Volte ao padrão do Windows antes de remover.")
             return
         self.store.remove(key)
         if self.cfg["pack"] == key:
-            self.cfg["pack"] = "clean_white"
+            self.cfg["pack"] = ""
         self.main.config.save()
         self._build_list()
         self._refresh()
 
-    def _refresh(self) -> None:
-        pack = self.cfg["pack"]
-        self.title.setText(self._name(pack) + ("  ·  em uso" if self.cfg.get("active") == pack else ""))
-        self.stage.set_pack(pack, SIZES[self.cfg["size"]][1])
-        self.reset_btn.setVisible(bool(self.cfg.get("active")))
+    def publish(self, key: str) -> None:
+        d = PublishDialog(self, self.store.meta(key).get("name", ""))
+        if d.exec() != QDialog.Accepted:
+            return
+        self.status.setText("Publicando na galeria… pode levar alguns segundos.")
+        self.apply_btn.setEnabled(False)
+        self.hub.publish(self.store, key, d.author.text().strip(), d.link.text().strip(), self._token())
 
-    def _pick(self, key: str) -> None:
-        self.cfg["pack"] = key
-        self.main.config.save()
-        self._refresh()
+    def unpublish(self, key: str) -> None:
+        self.status.setText("Removendo da galeria…")
+        self.hub.unpublish(key[4:], self._token())
 
-    def _size(self, key: str) -> None:
-        self.cfg["size"] = key
+    def _hub_done(self, op: str, ok: bool, data) -> None:
+        if op == "refresh":
+            if ok:
+                for k in list(self.lib._strips):
+                    self.lib._strips.pop(k, None)
+                self._build_list()
+                self._refresh()
+            return
+        if not ok:
+            self.status.setText(f"Falhou: {data}")
+            self.main.sounds.play("error")
+            self._refresh()
+            return
+        if op == "publish":
+            self.cfg["pack"] = "pub:" + data
+            self.status.setText("Publicado! Já aparece na Galeria de todos (pode levar até 5 min para quem "
+                                "está com o app aberto).")
+            self.main.sounds.play("success")
+        elif op == "unpublish":
+            if self.cfg["pack"] == "pub:" + data:
+                self.cfg["pack"] = ""
+            self.status.setText("Removido da galeria de todos.")
+        elif op == "download":
+            self.lib.forget("pub:" + data)
+            self.store._cache = {}
+            self._build_list()
+            self._apply_now()
+            return
         self.main.config.save()
+        self._build_list()
         self._refresh()
 
     def apply(self) -> None:
         if sys.platform != "win32":
             self.status.setText("Só funciona no Windows.")
             return
+        pack = self.cfg["pack"]
+        if pack.startswith("pub:") and not self.lib.local_key(pack):
+            self.status.setText("Baixando o pacote…")
+            self.apply_btn.setEnabled(False)
+            self.hub.download(pack[4:], self.store)
+            return
+        self._apply_now()
+
+    def _apply_now(self) -> None:
+        pack = self.cfg["pack"]
+        lk = self.lib.local_key(pack)
+        if not lk:
+            self._refresh()
+            return
         try:
             if not self.cfg.get("backup"):
                 self.cfg["backup"] = read_current()
-            if self.cfg["pack"].startswith("imp:"):
-                apply_imported(self.store, self.cfg["pack"], self.cfg["size"])
-            else:
-                apply_pack(self.cfg["pack"], self.cfg["size"], self.folder)
+            apply_imported(self.store, lk, self.cfg["size"])
         except OSError as exc:
             self.status.setText(f"Não consegui trocar o cursor: {exc}")
             self.main.sounds.play("error")
+            self._refresh()
             return
-        self.cfg["active"] = self.cfg["pack"]
+        self.cfg["active"] = pack
         self.main.config.save()
         self.status.setText("Cursor aplicado no Windows inteiro. Para desfazer: \"Voltar ao padrão do Windows\".")
         self.main.sounds.play("success")
@@ -1020,4 +1166,4 @@ class MousePage(QWidget):
         self._refresh()
 
 
-__all__ = ["MousePage", "math"]
+__all__ = ["MousePage"]
