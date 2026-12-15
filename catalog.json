@@ -1,7 +1,27 @@
 {
   "version": 1,
-  "updated": "2026-12-15T05:40:44Z",
+  "updated": "2026-12-15T20:54:33Z",
   "wallpapers": [
+    {
+      "id": "01jsfrqmcm-crossintheeyelivewallpaper",
+      "title": "01jsfrQMcm CrossinTheEyeLiveWallpaper",
+      "kind": "video",
+      "file": "wallpapers/01jsfrqmcm-crossintheeyelivewallpaper.mp4",
+      "thumb": "thumbs/01jsfrqmcm-crossintheeyelivewallpaper.png",
+      "size": 11167789,
+      "sha256": "a5fcb578e67ef8554aeaaef8c7724c4b939454be8f325fc0dbccd253268b7f63",
+      "added": "2026-12-15T20:54:12Z"
+    },
+    {
+      "id": "preview",
+      "title": "preview",
+      "kind": "gif",
+      "file": "wallpapers/preview.gif",
+      "thumb": "wallpapers/preview.gif",
+      "size": 409541,
+      "sha256": "a99d548a4c7e7bb600a112896562a60aae827726f3255fa5d66dd0d2200c764f",
+      "added": "2026-12-15T20:54:12Z"
+    },
     {
       "id": "goku-sunset-flying-nimbus-dragon-ball-moewalls-com",
       "title": "goku sunset flying nimbus dragon ball moewalls com",
