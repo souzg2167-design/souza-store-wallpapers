@@ -42,6 +42,7 @@ from license import LicenseError, LicenseInfo, Licensing
 from gallery_admin import AdminStore, GalleryPublisher
 import ui_v3 as v3
 from enhance import EnhancePage
+from scenes import SCENES, SceneBackdrop
 from monitor_setup import PORTRAIT, IdentifyOverlay, SetupDialog, normalize_layout
 
 import importlib.util
@@ -60,7 +61,7 @@ def load_web() -> bool:
     return QWebEngineView is not None
 
 APP_NAME = "SouzaPaper"
-APP_VERSION = "4.0.0"
+APP_VERSION = "4.1.0"
 SERVER_NAME = "SouzaPaper-singleton"
 APP_DIR = Path(os.environ.get("APPDATA", Path.home())) / APP_NAME
 THUMB_DIR = APP_DIR / "thumbs"
@@ -91,7 +92,7 @@ DEFAULT_CONFIG = {"library": [], "assignments": {}, "volume": 50, "muted": True,
                   "start_minimized": False, "minimize_to_tray": True, "bundled_seen": [], "transparency": True,
                   "pause_on_maximized": True, "pause_on_battery": True, "setup_done": False,
                   "monitor_layout": {}, "setup_devices": [], "gallery_seen": [],
-                  "theme": "azul", "design": 4, "favorites": [], "ui_sounds": True, "ui_sound_volume": 45, "monitor_order": [], "clone_mode": False, "framing": {}}
+                  "theme": "azul", "scene": "", "design": 4, "favorites": [], "ui_sounds": True, "ui_sound_volume": 45, "monitor_order": [], "clone_mode": False, "framing": {}}
 SHELL_CLASSES = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"}
 LICENSE_RECHECK_MS = 6 * 3600 * 1000
 
@@ -962,9 +963,19 @@ def theme_colors(name: str) -> tuple:
     return THEMES.get(name, THEMES["azul"])[1]
 
 
-def themed_style(name: str, glass: bool) -> str:
+def scene_tokens(key: str) -> tuple:
+    _l, acc, _top, bot, surf, hov = SCENES[key]
+    c = QColor(surf)
+    rgba = f"rgba({c.red()},{c.green()},{c.blue()},228)"
+    return _theme_tokens(acc)[:7] + (bot, bot, QColor(bot).darker(115).name(), bot, rgba, hov, hov, acc)
+
+
+def themed_style(name: str, glass: bool, scene: str = "") -> str:
     css = STYLE + (GLASS_STYLE if glass else "")
-    for old, new in zip(BASE_TOKENS, theme_colors(name)):
+    tokens = scene_tokens(scene) if scene in SCENES else theme_colors(name)
+    if scene in SCENES:
+        css += "QWidget#page, QStackedWidget { background: transparent; } QMainWindow { background: %s; }" % SCENES[scene][3]
+    for old, new in zip(BASE_TOKENS, tokens):
         css = css.replace(old, new)
     if name == "mono":  # botao primario claro precisa de texto escuro
         css += ("QPushButton#primary, QPushButton#primary:hover { color: #0A0A0A; }"
@@ -2702,6 +2713,8 @@ class MainWindow(QMainWindow):
         self.pages.addWidget(self._build_settings())     # 5
         h.addWidget(self.pages, 1)
         self.setCentralWidget(root)
+        self.backdrop = SceneBackdrop(root)
+        self.backdrop.set_scene(self.config.data.get("scene", ""))
         self.statusBar().setStyleSheet("background:#0B0B0E; color:#8B8D98;")
 
         self._build_tray()
@@ -3364,12 +3377,40 @@ class MainWindow(QMainWindow):
 
     def apply_theme(self, name: str = None) -> None:
         name = name or self.config.data["theme"]
-        QApplication.instance().setStyleSheet(themed_style(name, self.config.data["transparency"]))
-        v3.set_accent(theme_colors(name)[0])
+        scene = self.config.data.get("scene", "")
+        scene = scene if scene in SCENES else ""
+        QApplication.instance().setStyleSheet(themed_style(name, self.config.data["transparency"], scene))
+        accent = SCENES[scene][1] if scene else theme_colors(name)[0]
+        v3.set_accent(accent)
+        if scene:
+            _l, _a, _t, bot, surf, hov = SCENES[scene]
+            new = {"bg": surf, "card": hov, "hover": QColor(hov).lighter(118).name(), "blue": accent, "ink": bot}
+        else:
+            new = {"bg": "#161A2C", "card": "#1F2439", "hover": "#262C45", "blue": accent, "ink": "#0E1120"}
+        old = getattr(self, "_panel_cur", {"bg": "#161A2C", "card": "#1F2439", "hover": "#262C45",
+                                           "blue": "#4C82FF", "ink": "#0E1120"})
+        if old != new:  # estilos montados com as cores antigas: troca nos widgets ja criados
+            pairs = [(old[k], new[k]) for k in old if old[k].lower() != new[k].lower()]
+            for w in self.findChildren(QWidget):
+                ss = w.styleSheet()
+                if ss and any(o.lower() in ss.lower() for o, _n in pairs):
+                    for i, (o, _n) in enumerate(pairs):
+                        ss = re.sub(re.escape(o), f"@@{i}@@", ss, flags=re.I)
+                    for i, (_o, n) in enumerate(pairs):
+                        ss = ss.replace(f"@@{i}@@", n)
+                    w.setStyleSheet(ss)
+        self._panel_cur = new
+        v3.PANEL.update(new)
+        v3.PANEL["btn2"] = new["card"]
+        v3.BG.setNamedColor(new["ink"])
+        v3.SURFACE.setNamedColor(new["bg"])
+        v3.SURFACE_HI.setNamedColor(new["card"])
+        if hasattr(self, "backdrop"):
+            self.backdrop.set_scene(scene)
         for w in self.findChildren(QWidget):
             w.update()
         if hasattr(self, "arrange"):
-            self.arrange.set_accent(theme_colors(name)[0])
+            self.arrange.set_accent(accent)
 
     # ---------- setup ----------
     def needs_setup(self) -> bool:
@@ -3462,6 +3503,14 @@ class MainWindow(QMainWindow):
                                      d["theme"] if d["theme"] in ACCENTS else "vermelho")
         self.theme_box.picked.connect(lambda key: (self.set_opt("theme", key), self.apply_theme()))
         form.addRow("Cor do app", self.theme_box)
+        self.scene_box = QComboBox()
+        self.scene_box.addItem("Nenhum (só a cor)", "")
+        for k, sc in SCENES.items():
+            self.scene_box.addItem(sc[0], k)
+        self.scene_box.setCurrentIndex(max(0, self.scene_box.findData(d.get("scene", ""))))
+        self.scene_box.currentIndexChanged.connect(
+            lambda _i: (self.set_opt("scene", self.scene_box.currentData()), self.apply_theme()))
+        form.addRow("Tema", self.scene_box)
 
         snd = QCheckBox("Sons da interface", checked=d["ui_sounds"])
         snd.toggled.connect(lambda c: self.set_opt("ui_sounds", c))
