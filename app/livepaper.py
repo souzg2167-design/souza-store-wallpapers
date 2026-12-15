@@ -60,7 +60,7 @@ def load_web() -> bool:
     return QWebEngineView is not None
 
 APP_NAME = "SouzaPaper"
-APP_VERSION = "3.2.0"
+APP_VERSION = "3.2.1"
 SERVER_NAME = "SouzaPaper-singleton"
 APP_DIR = Path(os.environ.get("APPDATA", Path.home())) / APP_NAME
 THUMB_DIR = APP_DIR / "thumbs"
@@ -2114,24 +2114,27 @@ class MainWindow(QMainWindow):
         v.addLayout(top)
 
     def _build_home(self) -> QWidget:
-        page, v = self._scroll_page()
+        self.drift = v3.DriftWall(columns=5, tile_w=200, tile_h=132, gap=18, tilt=16, turn=-14, speed=42,
+                                  variance=0.45, parallax=0.6, lift=64, fade=0.6, dim=0.55,
+                                  overlay="#060010", radius=14, direction="up")
+        v = QVBoxLayout(self.drift)
+        v.setContentsMargins(28, 22, 28, 34)
+        v.setSpacing(10)
         self._top_bar(v)
-        self.hero = v3.HeroBanner()
-        self.hero.explore.connect(lambda: self.go(1))
-        self.hero.apply_item.connect(self.apply_featured)
-        v.addWidget(self.hero)
-        h2 = v3.SectionHeader("Em destaque")
-        h2.more.connect(lambda: self.go(1))
-        v.addWidget(h2)
-        self.home_feat = v3.CardRow(4)
-        v.addWidget(self.home_feat)
-        h3 = v3.SectionHeader("Sua biblioteca", "Ver tudo")
-        h3.more.connect(lambda: self.go(3))
-        v.addWidget(h3)
-        self.home_lib = v3.CardRow(4)
-        v.addWidget(self.home_lib)
         v.addStretch(1)
-        return page
+        title = QLabel("Seu próximo wallpaper favorito.")
+        title.setAlignment(Qt.AlignCenter)
+        title.setStyleSheet("background: transparent; color: #FFFFFF; font-size: 34px; font-weight: 800;")
+        v.addWidget(title)
+        sub = QLabel("Wallpapers animados em 4K, leves de verdade. Pausam sozinhos quando você abre um jogo.")
+        sub.setAlignment(Qt.AlignCenter)
+        sub.setStyleSheet("background: transparent; color: rgba(255,255,255,0.72); font-size: 14px;")
+        v.addWidget(sub)
+        v.addSpacing(18)
+        self.start_btn = v3.StarButton("Começar", color="#ffffff", duration=4, trail=0.3, radius=12, glow=0.6)
+        self.start_btn.clicked.connect(lambda: (self.sounds.play("start"), self.go(1)))
+        v.addWidget(self.start_btn, 0, Qt.AlignHCenter)
+        return self.drift
 
     def _build_favorites(self) -> QWidget:
         page, v = self._scroll_page()
@@ -2195,7 +2198,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Aplicado: {Path(key).name}", 4000)
 
     def refresh_home(self, force: bool = False) -> None:
-        if not hasattr(self, "home_feat") or not self.isVisible():
+        if not hasattr(self, "drift") or not self.isVisible():
             return
         idx = self.pages.currentIndex()
         g = self.gallery
@@ -2204,20 +2207,12 @@ class MainWindow(QMainWindow):
         base = (thumbs_ready, favs, self.config.data["theme"]) if not force else object()
         if idx == 0:
             newest = sorted(g.entries, key=lambda w: g.entries[w].get("added", ""), reverse=True)
-            hero = [(str(g._thumb_file(w)), g.entries[w].get("title", w), f"g:{w}") for w in newest
-                    if g._thumb_file(w).exists()][:8]
-            if not hero:
-                hero = [(str(thumb_path(pth)), Path(pth).stem, pth) for pth in self.config.data["library"]
-                        if thumb_path(pth).exists()][:8]
-            self.hero.set_items(hero)
-            if hero:
-                self.sidebar.promo.set_image(hero[-1][0])
-            self.home_feat.set_cards((base, "f", tuple(newest[:4])), lambda: self._gallery_cards(newest[:4]),
-                                     "Nenhum wallpaper publicado ainda.")
-            lib = list(self.config.data["library"])[:8]
-            self.home_lib.set_cards((base, "l", tuple(lib), tuple(thumb_path(x).exists() for x in lib)),
-                                    lambda: self._library_cards(lib),
-                                    "Sua biblioteca está vazia — baixe algo da galeria.")
+            imgs = [str(g._thumb_file(w)) for w in newest if g._thumb_file(w).exists()][:40]
+            if len(imgs) < 6:
+                imgs += [str(thumb_path(x)) for x in self.config.data["library"] if thumb_path(x).exists()]
+            self.drift.set_images(imgs)
+            if imgs:
+                self.sidebar.promo.set_image(imgs[0])
             paused = self.manager.manual_pause
             self.pause_btn.set_icon("play" if paused else "pause")
         elif idx == 2:

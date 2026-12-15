@@ -6,9 +6,9 @@ sem brilhos neon nem gradientes coloridos.
 from __future__ import annotations
 
 
-from PySide6.QtCore import (QEasingCurve, QPointF, QRectF, QSize, Qt, QTimer,
+from PySide6.QtCore import (QElapsedTimer, QEasingCurve, QPointF, QRectF, QSize, Qt, QTimer,
                             QVariantAnimation, Signal)
-from PySide6.QtGui import (QColor, QFont, QLinearGradient, QPainter, QPainterPath,
+from PySide6.QtGui import (QRadialGradient, QTransform, QColor, QFont, QLinearGradient, QPainter, QPainterPath,
                            QPen, QPixmap)
 from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout,
                                QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget)
@@ -973,3 +973,242 @@ class Swatches(QWidget):
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(color))
             p.drawEllipse(c)
+
+
+# ---------------------------------------------------------------------------
+# DriftWall: colunas de wallpapers inclinadas em 3D, subindo devagar
+# ---------------------------------------------------------------------------
+class DriftWall(QWidget):
+    def __init__(self, columns: int = 5, tile_w: int = 200, tile_h: int = 132, gap: int = 18,
+                 tilt: float = 16, turn: float = -14, speed: float = 42, variance: float = 0.45,
+                 parallax: float = 0.6, lift: float = 64, fade: float = 0.6, dim: float = 0.55,
+                 overlay: str = "#060010", radius: int = 14, direction: str = "up") -> None:
+        super().__init__()
+        self.columns, self.tw, self.th, self.gap = columns, tile_w, tile_h, gap
+        self.tilt, self.turn, self.speed, self.variance = tilt, turn, speed, variance
+        self.parallax, self.lift, self.fade, self.dim = parallax, lift, fade, dim
+        self.overlay, self.radius = QColor(overlay), radius
+        self.sign = -1 if direction == "up" else 1
+        self.images: list = []
+        self.offset = 0.0
+        self.mouse = QPointF(0, 0)
+        self.hover = None
+        self.hover_v = {}
+        self.setMouseTracking(True)
+        self.setAttribute(Qt.WA_OpaquePaintEvent)
+        self.timer = QTimer(self, interval=16)
+        self.timer.timeout.connect(self._tick)
+        self.clock = QElapsedTimer()
+        self._rand = [0.5 + ((i * 7919) % 97) / 97.0 for i in range(64)]
+
+    def set_images(self, paths: list) -> None:
+        keys = [str(x) for x in paths]
+        if keys == getattr(self, "_keys", None):
+            return
+        self._keys = keys
+        self.images = [p for p in (load_pix(k) for k in keys) if p and not p.isNull()]
+        self.update()
+
+    def showEvent(self, e) -> None:
+        super().showEvent(e)
+        self.clock.start()
+        if not REDUCED:
+            self.timer.start()
+
+    def hideEvent(self, e) -> None:
+        super().hideEvent(e)
+        self.timer.stop()
+
+    def mouseMoveEvent(self, e) -> None:
+        w, h = max(1, self.width()), max(1, self.height())
+        self.mouse = QPointF(e.position().x() / w - 0.5, e.position().y() / h - 0.5)
+        self.hover = self._hit(e.position())
+        if REDUCED:
+            self.update()
+
+    def leaveEvent(self, _e) -> None:
+        self.mouse = QPointF(0, 0)
+        self.hover = None
+
+    def _tick(self) -> None:
+        dt = min(0.05, self.clock.restart() / 1000.0)
+        self.offset += self.speed * dt
+        for k in list(self.hover_v):
+            target = 1.0 if k == self.hover else 0.0
+            self.hover_v[k] += (target - self.hover_v[k]) * min(1.0, dt * 10)
+            if self.hover_v[k] < 0.01 and target == 0:
+                del self.hover_v[k]
+        if self.hover is not None and self.hover not in self.hover_v:
+            self.hover_v[self.hover] = 0.0
+        self.update()
+
+    def _transform(self) -> QTransform:
+        t = QTransform()
+        t.translate(self.width() / 2 + self.mouse.x() * 40 * self.parallax,
+                    self.height() / 2 + self.mouse.y() * 30 * self.parallax)
+        t.rotate(self.tilt + self.mouse.y() * 6 * self.parallax, Qt.XAxis)
+        t.rotate(self.mouse.x() * -6 * self.parallax, Qt.YAxis)
+        t.rotate(self.turn, Qt.ZAxis)
+        return t
+
+    def _tiles(self):
+        if not self.images:
+            return
+        col_w = self.tw + self.gap
+        row_h = self.th + self.gap
+        span = max(self.width(), self.height()) * 1.6
+        cols = max(self.columns, int(span / col_w) + 2)
+        rows = int(span / row_h) + 3
+        n = len(self.images)
+        for c in range(cols):
+            ci = c - cols // 2
+            speed = 1.0 + (self._rand[c % 64] - 1.0) * self.variance * 2
+            shift = (self.offset * speed) % (row_h * rows)
+            for r in range(rows):
+                y = (r - rows / 2) * row_h + self.sign * shift
+                while y < -rows / 2 * row_h:
+                    y += rows * row_h
+                while y > rows / 2 * row_h:
+                    y -= rows * row_h
+                key = (c, r)
+                img = self.images[(c * 3 + r * 7) % n]
+                yield key, QRectF(ci * col_w - self.tw / 2, y - self.th / 2, self.tw, self.th), img
+
+    def _hit(self, pos: QPointF):
+        inv, ok = self._transform().inverted()
+        if not ok:
+            return None
+        pt = inv.map(pos)
+        for key, rect, _img in self._tiles() or []:
+            if rect.contains(pt):
+                return key
+        return None
+
+    def paintEvent(self, _e) -> None:
+        p = QPainter(self)
+        p.fillRect(self.rect(), self.overlay)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        p.setTransform(self._transform())
+        for key, rect, img in self._tiles() or []:
+            hv = self.hover_v.get(key, 0.0)
+            if hv:
+                s = 1.0 + 0.06 * hv
+                c = rect.center()
+                rect = QRectF(c.x() - rect.width() * s / 2, c.y() - rect.height() * s / 2 - self.lift * 0.3 * hv,
+                              rect.width() * s, rect.height() * s)
+            path = QPainterPath()
+            path.addRoundedRect(rect, self.radius, self.radius)
+            p.save()
+            p.setClipPath(path)
+            _cover(p, img, rect)
+            p.restore()
+        p.resetTransform()
+        dim = QColor(self.overlay)
+        dim.setAlphaF(self.dim)
+        p.fillRect(self.rect(), dim)
+        h = self.height() * self.fade * 0.5
+        for top in (True, False):
+            g = QLinearGradient(0, 0 if top else self.height(), 0, h if top else self.height() - h)
+            solid = QColor(self.overlay)
+            clear = QColor(self.overlay)
+            clear.setAlpha(0)
+            g.setColorAt(0, solid)
+            g.setColorAt(1, clear)
+            p.fillRect(QRectF(0, 0 if top else self.height() - h, self.width(), h), g)
+        p.end()
+
+
+# ---------------------------------------------------------------------------
+# StarButton: borda com uma estrela correndo em volta, rastro e brilho
+# ---------------------------------------------------------------------------
+class StarButton(QPushButton):
+    def __init__(self, text: str, color: str = "#ffffff", duration: float = 4.0, trail: float = 0.3,
+                 radius: int = 12, glow: float = 0.6) -> None:
+        super().__init__(text)
+        self.color = QColor(color)
+        self.duration, self.trail, self.radius, self.glow = duration, trail, radius, glow
+        self.phase = 0.0
+        self.boost = 0.0
+        self.pulse = -1.0
+        self.setCursor(Qt.PointingHandCursor)
+        self.setMinimumSize(200, 52)
+        f = self.font()
+        f.setPointSizeF(11.5)
+        f.setWeight(QFont.DemiBold)
+        self.setFont(f)
+        self.clock = QElapsedTimer()
+        self.clock.start()
+        self.timer = QTimer(self, interval=16)
+        self.timer.timeout.connect(self._tick)
+        if not REDUCED:
+            self.timer.start()
+
+    def enterEvent(self, e) -> None:
+        super().enterEvent(e)
+        self.boost = 1.0  # "lap": uma volta rapida ao passar o mouse
+
+    def mousePressEvent(self, e) -> None:
+        self.pulse = 0.0
+        super().mousePressEvent(e)
+
+    def _tick(self) -> None:
+        dt = min(0.05, self.clock.restart() / 1000.0)
+        self.phase = (self.phase + dt / self.duration * (1 + 5 * self.boost)) % 1.0
+        self.boost = max(0.0, self.boost - dt * 1.2)
+        if self.pulse >= 0:
+            self.pulse += dt * 2.2
+            if self.pulse > 1:
+                self.pulse = -1.0
+        self.update()
+
+    def _point(self, path: QPainterPath, t: float) -> QPointF:
+        return path.pointAtPercent(t % 1.0)
+
+    def paintEvent(self, _e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(6, 6, -6, -6)
+        path = QPainterPath()
+        path.addRoundedRect(r, self.radius, self.radius)
+        bg = QLinearGradient(r.topLeft(), r.bottomLeft())
+        bg.setColorAt(0, QColor(28, 28, 34, 235))
+        bg.setColorAt(1, QColor(10, 10, 14, 235))
+        p.fillPath(path, bg)
+        if self.isDown():
+            p.fillPath(path, QColor(255, 255, 255, 12))
+        elif self.underMouse():
+            p.fillPath(path, QColor(255, 255, 255, 6))
+        p.setPen(QPen(QColor(255, 255, 255, 34), 1))
+        p.drawPath(path)
+        # rastro
+        steps = 40
+        for i in range(steps):
+            k = i / steps
+            pt = self._point(path, self.phase - k * self.trail)
+            c = QColor(self.color)
+            c.setAlphaF((1 - k) ** 2 * 0.9)
+            p.setPen(Qt.NoPen)
+            p.setBrush(c)
+            p.drawEllipse(pt, 1.2 * (1 - k) + 0.4, 1.2 * (1 - k) + 0.4)
+        head = self._point(path, self.phase)
+        g = QRadialGradient(head, 14)
+        gc = QColor(self.color)
+        gc.setAlphaF(self.glow * 0.8)
+        g.setColorAt(0, gc)
+        gc.setAlpha(0)
+        g.setColorAt(1, gc)
+        p.setBrush(g)
+        p.drawEllipse(head, 14, 14)
+        p.setBrush(QColor("#FFFFFF"))
+        p.drawEllipse(head, 2.2, 2.2)
+        if self.pulse >= 0:
+            pr = r.adjusted(-6 * self.pulse, -6 * self.pulse, 6 * self.pulse, 6 * self.pulse)
+            pc = QColor(self.color)
+            pc.setAlphaF(0.5 * (1 - self.pulse))
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(pc, 1.5))
+            p.drawRoundedRect(pr, self.radius + 4 * self.pulse, self.radius + 4 * self.pulse)
+        p.setPen(QColor("#F4F4F6"))
+        p.drawText(r, Qt.AlignCenter, self.text())
+        p.end()
