@@ -19,7 +19,7 @@ if sys.getwindowsversion().build < 10240:
     sys.exit("SouzaPaper requer Windows 10 ou superior.")
 
 import winreg
-from PySide6.QtCore import QElapsedTimer, QEasingCurve, QEvent, QObject, QProcess, QRect, QSize, Qt, QTimer, QUrl, QVariantAnimation, Signal
+from PySide6.QtCore import QElapsedTimer, QEasingCurve, QEvent, QObject, QProcess, QRect, QRectF, QSize, Qt, QTimer, QUrl, QVariantAnimation, Signal
 from PySide6.QtGui import (QColor, QDesktopServices, QFont, QIcon, QImage, QLinearGradient, QMovie,
                            QPainter, QPainterPath, QPen, QPixmap)
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QSoundEffect, QVideoSink
@@ -60,7 +60,7 @@ def load_web() -> bool:
     return QWebEngineView is not None
 
 APP_NAME = "SouzaPaper"
-APP_VERSION = "3.4.1"
+APP_VERSION = "3.5.0"
 SERVER_NAME = "SouzaPaper-singleton"
 APP_DIR = Path(os.environ.get("APPDATA", Path.home())) / APP_NAME
 THUMB_DIR = APP_DIR / "thumbs"
@@ -91,7 +91,7 @@ DEFAULT_CONFIG = {"library": [], "assignments": {}, "volume": 50, "muted": True,
                   "start_minimized": False, "minimize_to_tray": True, "bundled_seen": [], "transparency": True,
                   "pause_on_maximized": True, "pause_on_battery": True, "setup_done": False,
                   "monitor_layout": {}, "setup_devices": [], "gallery_seen": [],
-                  "theme": "vermelho", "favorites": [], "ui_sounds": True, "ui_sound_volume": 45, "monitor_order": [], "clone_mode": False}
+                  "theme": "vermelho", "favorites": [], "ui_sounds": True, "ui_sound_volume": 45, "monitor_order": [], "clone_mode": False, "framing": {}}
 SHELL_CLASSES = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"}
 LICENSE_RECHECK_MS = 6 * 3600 * 1000
 
@@ -379,6 +379,25 @@ class Config:
 
 
 # ======================= Wallpaper window =======================
+def frame_rect(W: int, H: int, fw: int, fh: int, mode: str, framing) -> QRect:
+    """Retangulo onde o quadro e desenhado, com zoom e deslocamento (x, y em -1..1) do editor de tela."""
+    zoom, fx, fy = framing
+    if mode == "stretch":
+        dw, dh = W * zoom, H * zoom
+    else:
+        scale = (max(W / fw, H / fh) if mode == "fill" else min(W / fw, H / fh)) * zoom
+        dw, dh = fw * scale, fh * scale
+    left = (W - dw) / 2 + fx * abs(dw - W) / 2
+    top = (H - dh) / 2 + fy * abs(dh - H) / 2
+    return QRect(int(round(left)), int(round(top)), int(round(dw)), int(round(dh)))
+
+
+def framing_of(config, device) -> tuple:
+    f = config.data.get("framing", {}).get(device or "", {})
+    return (max(1.0, min(3.0, float(f.get("zoom", 1.0)))), max(-1.0, min(1.0, float(f.get("x", 0.0)))),
+            max(-1.0, min(1.0, float(f.get("y", 0.0)))))
+
+
 class CoverView(QWidget):
     """Desenha o quadro atual (video, GIF ou imagem) preenchendo a tela em qualquer orientacao."""
 
@@ -388,6 +407,7 @@ class CoverView(QWidget):
         self.frame = QImage()
         self.still = False
         self._cache = None  # (tamanho, modo, imagem ja escalada) para imagens paradas
+        self.framing = lambda: (1.0, 0.0, 0.0)  # (zoom, x, y) definido pela janela do monitor
         self.setAttribute(Qt.WA_OpaquePaintEvent)
 
     def set_frame(self, img: QImage, still: bool = False) -> None:
@@ -407,7 +427,7 @@ class CoverView(QWidget):
             p.fillRect(self.rect(), Qt.black)
             return
         if self.still:
-            key = (self.width(), self.height(), self.config.data["fit_mode"])
+            key = (self.width(), self.height(), self.config.data["fit_mode"], self.framing())
             if self._cache is None or self._cache[0] != key:
                 canvas = QImage(self.size(), QImage.Format_RGB32)
                 canvas.fill(Qt.black)
@@ -426,12 +446,7 @@ class CoverView(QWidget):
         W, H = self.width(), self.height()
         fw, fh = self.frame.width(), self.frame.height()
         mode = self.config.data["fit_mode"]
-        if mode == "stretch":
-            p.drawImage(self.rect(), self.frame)
-            return
-        scale = max(W / fw, H / fh) if mode == "fill" else min(W / fw, H / fh)
-        dw, dh = int(fw * scale + 0.5), int(fh * scale + 0.5)
-        p.drawImage(QRect((W - dw) // 2, (H - dh) // 2, dw, dh), self.frame)
+        p.drawImage(frame_rect(W, H, fw, fh, mode, self.framing()), self.frame)
 
 
 class WallpaperWindow(QWidget):
@@ -443,7 +458,9 @@ class WallpaperWindow(QWidget):
         self.config = config
         self.stack = QStackedLayout(self)
         self.stack.setContentsMargins(0, 0, 0, 0)
+        self.device = None
         self.view = CoverView(config)
+        self.view.framing = lambda: framing_of(self.config, self.device)
         self.stack.addWidget(self.view)
         self.audio = QAudioOutput(self)
         self.player = QMediaPlayer(self)
@@ -454,10 +471,13 @@ class WallpaperWindow(QWidget):
         self.video = None
         self.sink = None
         if HAS_VIDEO_WIDGET:
-            self.video = QVideoWidget()
+            # fora do layout: a posicao/tamanho seguem o enquadramento escolhido no editor de tela
+            self.video = QVideoWidget(self)
             self.video.setStyleSheet("background:black;")
-            self.stack.addWidget(self.video)
+            self.video.setAspectRatioMode(Qt.IgnoreAspectRatio)
+            self.video.hide()
             self.player.setVideoOutput(self.video)
+            self.video.videoSink().videoSizeChanged.connect(self.layout_video)
         else:
             self.sink = QVideoSink(self)
             self.sink.videoFrameChanged.connect(self._on_video_frame)
@@ -481,10 +501,21 @@ class WallpaperWindow(QWidget):
         self.audio.setMuted(self.config.data["muted"])
         if self.web is not None:
             self.web.page().setAudioMuted(self.config.data["muted"])
-        if self.video is not None:
-            self.video.setAspectRatioMode(FIT_QT[self.config.data["fit_mode"]])
+        self.layout_video()
         self.view._cache = None
         self.view.update()
+
+    def layout_video(self, *_a) -> None:
+        if self.video is None or self.kind != "video":
+            return
+        size = self.video.videoSink().videoSize()
+        fw, fh = (size.width(), size.height()) if size.isValid() and size.width() > 0 else (self.width(), self.height())
+        self.video.setGeometry(frame_rect(self.width(), self.height(), fw, fh, self.config.data["fit_mode"],
+                                          framing_of(self.config, self.device)))
+
+    def resizeEvent(self, e) -> None:
+        super().resizeEvent(e)
+        self.layout_video()
 
     def _ensure_web(self) -> bool:
         if self.web is None and load_web():
@@ -515,7 +546,11 @@ class WallpaperWindow(QWidget):
             return False
         if kind == "video":
             self.kind = "video"
-            self.stack.setCurrentWidget(self.video if self.video is not None else self.view)
+            self.stack.setCurrentWidget(self.view)
+            if self.video is not None:
+                self.video.show()
+                self.video.raise_()
+                self.layout_video()
             self.player.setSource(QUrl.fromLocalFile(path))
             self.player.play()
         elif kind == "image" and Path(path).suffix.lower() == ".gif":
@@ -547,6 +582,8 @@ class WallpaperWindow(QWidget):
 
     def unload(self) -> None:
         self.kind = None
+        if self.video is not None:
+            self.video.hide()
         self.player.stop()
         self.player.setSource(QUrl())
         if self.movie is not None:
@@ -622,6 +659,7 @@ class WallpaperManager(QObject):
 
     def _create(self, mon: dict, path: str) -> bool:
         w = WallpaperWindow(self.config)
+        w.device = mon["device"]
         if not w.load(path):
             w.deleteLater()
             return False
@@ -648,6 +686,15 @@ class WallpaperManager(QObject):
         self.config.save()
         self.changed.emit()
         return ok
+
+    def set_framing(self, device: str, zoom: float, x: float, y: float, save: bool = True) -> None:
+        self.config.data.setdefault("framing", {})[device] = {"zoom": round(zoom, 4), "x": round(x, 4),
+                                                               "y": round(y, 4)}
+        w = self.windows.get(device)
+        if w:
+            w.apply_settings()
+        if save:
+            self.config.save()
 
     def clear(self, device: str) -> None:
         self.config.data["assignments"].pop(device, None)
@@ -934,10 +981,164 @@ def themed_style(name: str, glass: bool) -> str:
 
 
 # ======================= Monitores (arrastar) =======================
+class FramingCanvas(QWidget):
+    """Previa do monitor: arraste o wallpaper para posicionar, roda do mouse para zoom."""
+    changed = Signal(float, float, float)
+
+    def __init__(self, pix: QPixmap, mw: int, mh: int, framing: tuple, fit_mode: str):
+        super().__init__()
+        self.pix, self.mw, self.mh, self.fit = pix, mw, mh, fit_mode
+        self.zoom, self.fx, self.fy = framing
+        self.drag = None
+        self.setMinimumSize(640, 380)
+        self.setCursor(Qt.OpenHandCursor)
+
+    def screen_rect(self) -> QRectF:
+        avail = QRectF(self.rect()).adjusted(20, 20, -20, -20)
+        sc = min(avail.width() / self.mw, avail.height() / self.mh)
+        w, h = self.mw * sc, self.mh * sc
+        return QRectF(avail.center().x() - w / 2, avail.center().y() - h / 2, w, h)
+
+    def _img_rect(self, sr: QRectF) -> QRect:
+        fw, fh = (self.pix.width(), self.pix.height()) if not self.pix.isNull() else (self.mw, self.mh)
+        r = frame_rect(int(sr.width()), int(sr.height()), fw, fh, self.fit, (self.zoom, self.fx, self.fy))
+        return r.translated(int(sr.x()), int(sr.y()))
+
+    def set_values(self, zoom: float, fx: float, fy: float) -> None:
+        self.zoom, self.fx, self.fy = max(1.0, min(3.0, zoom)), max(-1.0, min(1.0, fx)), max(-1.0, min(1.0, fy))
+        self.update()
+        self.changed.emit(self.zoom, self.fx, self.fy)
+
+    def mousePressEvent(self, e) -> None:
+        if e.button() == Qt.LeftButton:
+            self.drag = (e.position(), self.fx, self.fy)
+            self.setCursor(Qt.ClosedHandCursor)
+
+    def mouseMoveEvent(self, e) -> None:
+        if not self.drag:
+            return
+        start, fx0, fy0 = self.drag
+        sr = self.screen_rect()
+        ir = self._img_rect(sr)
+        ox = abs(ir.width() - sr.width()) / 2
+        oy = abs(ir.height() - sr.height()) / 2
+        d = e.position() - start
+        self.set_values(self.zoom, fx0 + (d.x() / ox if ox > 0.5 else 0), fy0 + (d.y() / oy if oy > 0.5 else 0))
+
+    def mouseReleaseEvent(self, _e) -> None:
+        self.drag = None
+        self.setCursor(Qt.OpenHandCursor)
+
+    def wheelEvent(self, e) -> None:
+        step = 0.05 if e.angleDelta().y() > 0 else -0.05
+        self.set_values(self.zoom + step, self.fx, self.fy)
+
+    def paintEvent(self, _e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        sr = self.screen_rect()
+        ir = self._img_rect(sr)
+        # parte do wallpaper que fica fora da tela, bem apagada
+        if not self.pix.isNull():
+            p.setOpacity(0.22)
+            p.drawPixmap(ir, self.pix)
+            p.setOpacity(1.0)
+        path = QPainterPath()
+        path.addRoundedRect(sr, 8, 8)
+        p.save()
+        p.setClipPath(path)
+        p.fillRect(sr, Qt.black)
+        if not self.pix.isNull():
+            p.drawPixmap(ir, self.pix)
+        p.restore()
+        p.setPen(QPen(QColor(255, 255, 255, 200), 2))
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(sr, 8, 8)
+        p.end()
+
+
+class FramingDialog(QDialog):
+    """Editar tela: move o wallpaper para a esquerda/direita (e cima/baixo) e ajusta o zoom, ao vivo."""
+
+    def __init__(self, parent, manager, device: str, path: str, mw: int, mh: int, title: str):
+        super().__init__(parent)
+        self.setWindowTitle(f"Editar tela — {title}")
+        self.manager, self.device = manager, device
+        self.original = framing_of(manager.config, device)
+        if kind_of(path) == "image":
+            pix = QPixmap(path)
+        else:
+            pix = QPixmap(str(thumb_path(path))) if thumb_path(path).exists() else QPixmap()
+        if not pix.isNull() and max(pix.width(), pix.height()) > 2400:
+            pix = pix.scaled(2400, 2400, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(18, 16, 18, 16)
+        v.addWidget(QLabel(f"{title}: o que está dentro do quadro é o que aparece na tela. "
+                           "Arraste o wallpaper para mover, use a roda do mouse para zoom — o monitor muda ao vivo.", objectName="muted",
+                           wordWrap=True))
+        self.canvas = FramingCanvas(pix, mw, mh, self.original, manager.config.data["fit_mode"])
+        v.addWidget(self.canvas, 1)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Horizontal"))
+        self.sx = QSlider(Qt.Horizontal, minimum=-100, maximum=100)
+        row.addWidget(self.sx, 2)
+        row.addWidget(QLabel("Vertical"))
+        self.sy = QSlider(Qt.Horizontal, minimum=-100, maximum=100)
+        row.addWidget(self.sy, 2)
+        row.addWidget(QLabel("Zoom"))
+        self.sz = QSlider(Qt.Horizontal, minimum=100, maximum=300)
+        row.addWidget(self.sz, 2)
+        v.addLayout(row)
+        btns = QHBoxLayout()
+        center = QPushButton("Centralizar")
+        center.clicked.connect(lambda: self.canvas.set_values(1.0, 0.0, 0.0))
+        btns.addWidget(center)
+        btns.addStretch(1)
+        cancel = QPushButton("Cancelar")
+        cancel.clicked.connect(self.reject)
+        ok = QPushButton("Salvar", objectName="primary")
+        ok.clicked.connect(self.accept)
+        btns.addWidget(cancel)
+        btns.addWidget(ok)
+        v.addLayout(btns)
+        self._sync = False
+        self.canvas.changed.connect(self._from_canvas)
+        for sl in (self.sx, self.sy, self.sz):
+            sl.valueChanged.connect(self._from_sliders)
+        self._from_canvas(*self.original)
+        self.live = QTimer(self, singleShot=True, interval=40)  # aplica ao vivo sem travar o arraste
+        self.live.timeout.connect(lambda: self.manager.set_framing(self.device, self.canvas.zoom, self.canvas.fx,
+                                                                   self.canvas.fy, save=False))
+        self.resize(900, 620)
+
+    def _from_canvas(self, zoom: float, fx: float, fy: float) -> None:
+        self._sync = True
+        self.sx.setValue(int(round(fx * 100)))
+        self.sy.setValue(int(round(fy * 100)))
+        self.sz.setValue(int(round(zoom * 100)))
+        self._sync = False
+        if hasattr(self, "live"):
+            self.live.start()
+
+    def _from_sliders(self, _v=None) -> None:
+        if not self._sync:
+            self.canvas.set_values(self.sz.value() / 100, self.sx.value() / 100, self.sy.value() / 100)
+
+    def accept(self) -> None:
+        self.manager.set_framing(self.device, self.canvas.zoom, self.canvas.fx, self.canvas.fy)
+        super().accept()
+
+    def reject(self) -> None:
+        self.manager.set_framing(self.device, *self.original)
+        super().reject()
+
+
 class MonitorArrangement(QWidget):
     """Monitores lado a lado com o wallpaper de cada um. Clique seleciona; arraste para a esquerda/direita reordena."""
     selected = Signal(str)
     reordered = Signal(list)
+    edit = Signal(str)
 
     GAP = 18
 
@@ -988,7 +1189,22 @@ class MonitorArrangement(QWidget):
                 return m, r
         return None, None
 
+    def contextMenuEvent(self, e) -> None:
+        m, _r = self._hit(e.pos())
+        if not m:
+            return
+        if m["device"] != self.current:
+            self.current = m["device"]
+            self.selected.emit(m["device"])
+            self.update()
+        menu = QMenu(self)
+        act = menu.addAction("Editar tela (posição do wallpaper)")
+        act.triggered.connect(lambda: self.edit.emit(m["device"]))
+        menu.exec(e.globalPos())
+
     def mousePressEvent(self, e) -> None:
+        if e.button() != Qt.LeftButton:
+            return
         m, r = self._hit(e.position().toPoint())
         if m:
             self.press_pos = e.position().toPoint()
@@ -1537,6 +1753,23 @@ class GalleryPage(QWidget):
         self.add_dir_btn.clicked.connect(self.publish_folder)
         top.addWidget(self.add_dir_btn)
         v.addLayout(top)
+        chips = QHBoxLayout()
+        chips.setSpacing(8)
+        self.kind_filter = "all"
+        self.kind_btns = {}
+        for key, label in (("all", "Todos"), ("animated", "Animados"), ("still", "Sólidos")):
+            b = QPushButton(label, checkable=True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setStyleSheet("QPushButton { background: transparent; border: 1px solid transparent; border-radius: 10px;"
+                            " padding: 7px 16px; color: #8B8D98; font-weight: 600; }"
+                            "QPushButton:hover { color: #EDEDF0; }"
+                            "QPushButton:checked { color: #EDEDF0; background: #1B1B21; border-color: rgba(255,255,255,0.08); }")
+            b.clicked.connect(lambda _=False, k=key: self.set_kind_filter(k))
+            chips.addWidget(b)
+            self.kind_btns[key] = b
+        self.kind_btns["all"].setChecked(True)
+        chips.addStretch(1)
+        v.addLayout(chips)
         self.status = QLabel("Wallpapers novos aparecem aqui assim que forem lançados.", objectName="muted")
         self.status.setWordWrap(True)
         v.addWidget(self.status)
@@ -1838,8 +2071,21 @@ class GalleryPage(QWidget):
         t = text.lower().strip()
         for wid, item in self.items.items():
             w = self.entries[wid]
-            hay = f"{wid} {w.get('title', '')} {w.get('category', '')}".lower()
-            item.setHidden(bool(t) and t not in hay)
+            hay = f"{wid} {w.get('title', '')}".lower()
+            anim = self.is_animated(w)
+            kind_ok = self.kind_filter == "all" or (self.kind_filter == "animated") == anim
+            item.setHidden(not kind_ok or (bool(t) and t not in hay))
+
+    def set_kind_filter(self, key: str) -> None:
+        self.kind_filter = key
+        for k, b in self.kind_btns.items():
+            b.setChecked(k == key)
+        self.filter_items(self.search.text())
+
+    @staticmethod
+    def is_animated(entry: dict) -> bool:
+        name = (entry.get("file") or "").lower()
+        return entry.get("kind") in ("video", "gif") or name.endswith((".mp4", ".webm", ".mkv", ".mov", ".gif"))
 
     def update_detail(self) -> None:
         item = self.grid.currentItem()
@@ -2284,7 +2530,16 @@ class MainWindow(QMainWindow):
         cv.addWidget(self.d_name)
         cv.addWidget(self.d_info)
         cv.addSpacing(8)
-        cv.addWidget(QLabel("Aplicar em:"))
+        self.lib_mode = QComboBox()
+        self.lib_mode.addItem("Um wallpaper para cada monitor", False)
+        self.lib_mode.addItem("Clonar: mesmo wallpaper em todos", True)
+        self.lib_mode.setCurrentIndex(1 if self.config.data["clone_mode"] else 0)
+        self.lib_mode.currentIndexChanged.connect(
+            lambda i: self.clone_box.setCurrentIndex(i) if self.clone_box.currentIndex() != i else None)
+        cv.addWidget(QLabel("Modo dos monitores:"))
+        cv.addWidget(self.lib_mode)
+        self.target_lbl = QLabel("Aplicar em:")
+        cv.addWidget(self.target_lbl)
         cv.addWidget(self.target)
         cv.addWidget(self.apply_btn)
         cv.addStretch(1)
@@ -2422,7 +2677,7 @@ class MainWindow(QMainWindow):
         self.clone_box.setCurrentIndex(1 if self.config.data["clone_mode"] else 0)
         self.clone_box.currentIndexChanged.connect(self.on_clone_mode)
         v.addWidget(self.clone_box)
-        v.addWidget(QLabel("Clique para escolher • arraste para a esquerda ou direita para mudar a ordem",
+        v.addWidget(QLabel("Clique para escolher • arraste para mudar a ordem • botão direito para ajustar a posição do wallpaper",
                            objectName="muted", alignment=Qt.AlignCenter))
 
         stage = QFrame(objectName="card")
@@ -2431,6 +2686,7 @@ class MainWindow(QMainWindow):
         self.arrange = MonitorArrangement()
         self.arrange.selected.connect(self.on_monitor_selected)
         self.arrange.reordered.connect(self.on_monitor_reordered)
+        self.arrange.edit.connect(self.edit_monitor_framing)
         sv.addWidget(self.arrange)
         v.addWidget(stage, 1)
 
@@ -2443,6 +2699,9 @@ class MainWindow(QMainWindow):
         row.addStretch(1)
         self.mon_change = QPushButton("Alterar papel de parede", objectName="primary")
         self.mon_change.clicked.connect(self.change_selected_monitor)
+        self.mon_edit = QPushButton("Editar tela")
+        self.mon_edit.clicked.connect(lambda: self.edit_monitor_framing(self.mon_selected))
+        row.addWidget(self.mon_edit)
         self.mon_remove = QPushButton("Remover papel de parede")
         self.mon_remove.clicked.connect(self.remove_selected_monitor)
         row.addWidget(self.mon_change)
@@ -2469,12 +2728,29 @@ class MainWindow(QMainWindow):
     def on_clone_mode(self, _=None) -> None:
         clone = bool(self.clone_box.currentData())
         self.set_opt("clone_mode", clone)
+        if hasattr(self, "lib_mode") and self.lib_mode.currentIndex() != self.clone_box.currentIndex():
+            self.lib_mode.setCurrentIndex(self.clone_box.currentIndex())
+        self.target.setVisible(not clone)
+        self.target_lbl.setVisible(not clone)
         if clone:  # clonar: leva o wallpaper do monitor escolhido para todos
             src = self.config.data["assignments"].get(self.mon_selected or "") or \
                 next(iter(self.config.data["assignments"].values()), None)
             if src:
                 self.manager.apply(None, src)
         self.refresh_monitor_views()
+
+    def edit_monitor_framing(self, device) -> None:
+        m = next((m for m in self.manager.monitors if m["device"] == device), None)
+        path = self.config.data["assignments"].get(device or "")
+        if not m or not path:
+            QMessageBox.information(self, APP_NAME, "Aplique um wallpaper neste monitor primeiro.")
+            return
+        o = self.config.data["monitor_layout"].get(device, {}).get("orientation")
+        w, h = m["w"], m["h"]
+        if o and (o == PORTRAIT) != (h > w):
+            w, h = h, w
+        dlg = FramingDialog(self, self.manager, device, path, w, h, f"Monitor {self.monitor_number(m)}")
+        dlg.exec()
 
     def on_monitor_selected(self, device: str) -> None:
         self.mon_selected = device
@@ -2574,6 +2850,9 @@ class MainWindow(QMainWindow):
         if self.mon_selected not in [m["device"] for m in mons]:
             self.mon_selected = mons[0]["device"] if mons else None
         self.arrange.set_monitors(mons, self.mon_selected)
+        clone = self.config.data["clone_mode"]
+        self.target.setVisible(not clone)
+        self.target_lbl.setVisible(not clone)
         self._update_monitor_info()
         self.update_detail()
 
