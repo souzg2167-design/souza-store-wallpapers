@@ -60,7 +60,7 @@ def load_web() -> bool:
     return QWebEngineView is not None
 
 APP_NAME = "SouzaPaper"
-APP_VERSION = "3.3.0"
+APP_VERSION = "3.3.1"
 SERVER_NAME = "SouzaPaper-singleton"
 APP_DIR = Path(os.environ.get("APPDATA", Path.home())) / APP_NAME
 THUMB_DIR = APP_DIR / "thumbs"
@@ -2095,13 +2095,6 @@ class MainWindow(QMainWindow):
     def _top_bar(self, v: QVBoxLayout) -> None:
         top = QHBoxLayout()
         top.setSpacing(10)
-        search = QLineEdit(placeholderText="Buscar wallpapers...")
-        search.setFixedHeight(44)
-        search.setMaximumWidth(460)
-        search.setStyleSheet("QLineEdit { background:#141418; border:1px solid rgba(255,255,255,0.07);"
-                             " border-radius:12px; padding:0 16px; font-size:13px; }")
-        search.returnPressed.connect(lambda: (self.gallery.search.setText(search.text()), self.go(1)))
-        top.addWidget(search, 1)
         top.addStretch(1)
         self.pause_btn = v3.IconButton("pause", "Pausar wallpapers")
         self.pause_btn.clicked.connect(lambda: (self.toggle_pause(), self.refresh_home()))
