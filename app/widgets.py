@@ -40,6 +40,7 @@ _OPT = {"outline": 0, "lang": "pt"}  # opcoes do desenho atual (setadas em paint
 MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro",
          "outubro", "novembro", "dezembro"]
 
+HIDDEN_KINDS = {"recycle"}  # retirados da interface (nao aparecem nem na tela)
 KINDS = {  # tipo: (nome, descricao, tamanho base em px num monitor 1920 de largura)
     "day":     ("Dia e data", "Dia da semana grande, data e hora", (760, 190)),
     "clock":   ("Relógio grande", "Hora gigante com a data embaixo", (420, 150)),
@@ -623,7 +624,7 @@ def widget_rects(cfg: dict, w: float, h: float) -> dict:
     k0 = w / 1920.0
     out = {}
     for kind, it in layout_of(cfg).items():
-        if not it["on"]:
+        if not it["on"] or kind in HIDDEN_KINDS:
             continue
         bw, bh = KINDS[kind][2]
         k = k0 * it["s"]
@@ -1048,6 +1049,8 @@ class PersonalizePage(QWidget):
         self.note.textChanged.connect(self._note_changed)
         self.extra = {"weather": self.city, "note": self.note}
         for kind, (name, _desc, _sz) in KINDS.items():
+            if kind in HIDDEN_KINDS:
+                continue
             row = QWidget(objectName="wrow")
             row.setStyleSheet("QWidget#wrow { background: transparent; border-bottom: 1px solid rgba(255,255,255,0.07); }")
             h = QHBoxLayout(row)
