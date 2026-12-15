@@ -42,7 +42,7 @@ from license import LicenseError, LicenseInfo, Licensing
 from gallery_admin import AdminStore, GalleryPublisher
 import ui_v3 as v3
 from enhance import EnhancePage
-from scenes import SCENES, SceneBackdrop
+from scenes import PANEL_ALPHA, SCENES, SceneBackdrop
 from monitor_setup import PORTRAIT, IdentifyOverlay, SetupDialog, normalize_layout
 
 import importlib.util
@@ -61,7 +61,7 @@ def load_web() -> bool:
     return QWebEngineView is not None
 
 APP_NAME = "SouzaPaper"
-APP_VERSION = "4.1.0"
+APP_VERSION = "4.2.0"
 SERVER_NAME = "SouzaPaper-singleton"
 APP_DIR = Path(os.environ.get("APPDATA", Path.home())) / APP_NAME
 THUMB_DIR = APP_DIR / "thumbs"
@@ -964,9 +964,10 @@ def theme_colors(name: str) -> tuple:
 
 
 def scene_tokens(key: str) -> tuple:
-    _l, acc, _top, bot, surf, hov = SCENES[key]
+    _l, acc, _top, _bot, surf, hov = SCENES[key]
+    bot = QColor(surf).darker(150).name()  # tom escuro p/ fundos de campos (o ceu pode ser claro)
     c = QColor(surf)
-    rgba = f"rgba({c.red()},{c.green()},{c.blue()},228)"
+    rgba = f"rgba({c.red()},{c.green()},{c.blue()},{PANEL_ALPHA})"
     return _theme_tokens(acc)[:7] + (bot, bot, QColor(bot).darker(115).name(), bot, rgba, hov, hov, acc)
 
 
@@ -3383,23 +3384,32 @@ class MainWindow(QMainWindow):
         accent = SCENES[scene][1] if scene else theme_colors(name)[0]
         v3.set_accent(accent)
         if scene:
-            _l, _a, _t, bot, surf, hov = SCENES[scene]
+            _l, _a, _t, _b, surf, hov = SCENES[scene]
+            bot = QColor(surf).darker(150).name()
             new = {"bg": surf, "card": hov, "hover": QColor(hov).lighter(118).name(), "blue": accent, "ink": bot}
         else:
             new = {"bg": "#161A2C", "card": "#1F2439", "hover": "#262C45", "blue": accent, "ink": "#0E1120"}
-        old = getattr(self, "_panel_cur", {"bg": "#161A2C", "card": "#1F2439", "hover": "#262C45",
-                                           "blue": "#4C82FF", "ink": "#0E1120"})
-        if old != new:  # estilos montados com as cores antigas: troca nos widgets ja criados
-            pairs = [(old[k], new[k]) for k in old if old[k].lower() != new[k].lower()]
-            for w in self.findChildren(QWidget):
-                ss = w.styleSheet()
-                if ss and any(o.lower() in ss.lower() for o, _n in pairs):
-                    for i, (o, _n) in enumerate(pairs):
-                        ss = re.sub(re.escape(o), f"@@{i}@@", ss, flags=re.I)
-                    for i, (_o, n) in enumerate(pairs):
-                        ss = ss.replace(f"@@{i}@@", n)
-                    w.setStyleSheet(ss)
-        self._panel_cur = new
+        css_new = dict(new)
+        if scene:  # paineis translucidos: o cenario aparece por tras
+            for k, a in (("bg", PANEL_ALPHA), ("card", 225)):
+                c = QColor(new[k])
+                css_new[k] = f"rgba({c.red()},{c.green()},{c.blue()},{a})"
+        base = {"bg": "#161A2C", "card": "#1F2439", "hover": "#262C45", "blue": "#4C82FF", "ink": "#0E1120"}
+        pairs = [(base[k], css_new[k]) for k in base]
+        for w in self.findChildren(QWidget):  # sempre parte do estilo original do widget
+            ss0 = w.property("_ss0")
+            if ss0 is None:
+                ss0 = w.styleSheet()
+                if not ss0 or not any(o.lower() in ss0.lower() for o, _n in pairs):
+                    continue
+                w.setProperty("_ss0", ss0)
+            ss = ss0
+            for n_, (o, _n) in enumerate(pairs):
+                ss = re.sub(re.escape(o), f"@@{n_}@@", ss, flags=re.I)
+            for n_, (_o, n) in enumerate(pairs):
+                ss = ss.replace(f"@@{n_}@@", n)
+            if ss != w.styleSheet():
+                w.setStyleSheet(ss)
         v3.PANEL.update(new)
         v3.PANEL["btn2"] = new["card"]
         v3.BG.setNamedColor(new["ink"])
