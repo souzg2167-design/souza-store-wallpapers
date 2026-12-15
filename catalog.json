@@ -1,7 +1,17 @@
 {
   "version": 1,
-  "updated": "2026-12-15T00:31:25Z",
+  "updated": "2026-12-15T04:53:43Z",
   "wallpapers": [
+    {
+      "id": "00r0qsn-hd",
+      "title": "00r0qsn hd",
+      "kind": "image",
+      "file": "wallpapers/00r0qsn-hd.png",
+      "thumb": "wallpapers/00r0qsn-hd.png",
+      "size": 2236171,
+      "sha256": "0cdb19e77d37f76ef281f37cc0a25133dfb918530e23ce1d0abd6a7e90126339",
+      "added": "2026-12-15T04:53:40Z"
+    },
     {
       "id": "000007",
       "title": "000007",
