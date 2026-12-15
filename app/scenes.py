@@ -12,7 +12,7 @@ import random
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import (QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap,
                            QRadialGradient)
-from PySide6.QtWidgets import QFrame, QWidget
+from PySide6.QtWidgets import QAbstractScrollArea, QFrame, QWidget
 
 # key: label, accent, ceu topo, ceu base, superficie dos paineis, hover
 SCENES = {
@@ -753,7 +753,8 @@ class SceneDecor(QWidget):
         self.setAttribute(Qt.WA_NoSystemBackground)
         self.scene = ""
         self.rects = []
-        self.timer = QTimer(self, interval=400)
+        self._hooked = set()
+        self.timer = QTimer(self, interval=300)
         self.timer.timeout.connect(self._scan)
         parent.installEventFilter(self)
         self.hide()
@@ -775,14 +776,30 @@ class SceneDecor(QWidget):
         else:
             self.timer.stop()
 
-    def _scan(self) -> None:
+    def _scan(self, *_a) -> None:
         root = self.parent()
         rects = []
         for f in root.findChildren(QFrame):
-            if f.objectName() in self.NAMES and f.isVisible() and f.width() > 120 and f.height() > 60:
-                tl = f.mapTo(root, f.rect().topLeft())
-                rects.append(QRectF(tl.x(), tl.y(), f.width(), f.height()))
-        rects.sort(key=lambda r: (r.y(), r.x()))
+            if f.objectName() not in self.NAMES or not f.isVisible() or f.width() <= 120 or f.height() <= 60:
+                continue
+            tl = f.mapTo(root, f.rect().topLeft())
+            r = QRectF(tl.x(), tl.y(), f.width(), f.height())
+            clip = QRectF(root.rect())
+            w = f.parentWidget()
+            while w is not None and w is not root:  # dentro de area com rolagem: so a parte visivel
+                if isinstance(w, QAbstractScrollArea):
+                    vp = w.viewport()
+                    o = vp.mapTo(root, vp.rect().topLeft())
+                    clip = clip.intersected(QRectF(o.x(), o.y(), vp.width(), vp.height()))
+                    if id(w) not in self._hooked:
+                        self._hooked.add(id(w))
+                        w.verticalScrollBar().valueChanged.connect(self._scan)
+                w = w.parentWidget()
+            # o enfeite fica no topo do painel: some se o topo saiu da parte visivel
+            if r.top() < clip.top() - 2 or r.top() > clip.bottom() - 20:
+                continue
+            rects.append((r, clip.adjusted(0, -14, 0, 0)))
+        rects.sort(key=lambda t: (t[0].y(), t[0].x()))
         if rects != self.rects:
             self.rects = rects
             self.raise_()
@@ -794,9 +811,12 @@ class SceneDecor(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         fn = getattr(self, "_deco_" + self.scene, None)
-        for i, r in enumerate(self.rects):
+        for i, (r, clip) in enumerate(self.rects):
             if fn:
+                p.save()
+                p.setClipRect(clip)
                 fn(p, r, i)
+                p.restore()
         p.end()
 
     def _deco_natal(self, p, r, i) -> None:
