@@ -4,7 +4,11 @@ com varios tamanhos e aplicados no Windows pelo registro (HKCU\\Control Panel\\C
 from __future__ import annotations
 
 import ctypes
+import json
 import logging
+import re
+import shutil
+import zipfile
 import math
 import struct
 import sys
@@ -12,8 +16,8 @@ from pathlib import Path
 
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QCursor, QFont, QIcon, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import (QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (QButtonGroup, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel,
+                               QLineEdit, QMenu, QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
 import ui_v3 as v3
 
@@ -284,6 +288,249 @@ def preview_cursor(pack: str, role: str = "Arrow", size: int = 32) -> QCursor:
     return QCursor(QPixmap.fromImage(render(pack, role, size)), int(hx * k), int(hy * k))
 
 
+# ============================================================ pacotes importados (.cur/.ani do usuario)
+# ordem padrao da linha [Scheme.Reg] dos Install.inf
+INF_ORDER = ["Arrow", "Help", "AppStarting", "Wait", "Crosshair", "IBeam", "NWPen", "No", "SizeNS", "SizeWE",
+             "SizeNWSE", "SizeNESW", "SizeAll", "UpArrow", "Hand", "Pin", "Person"]
+ALL_ROLES = list(ROLES) + ["Pin", "Person"]
+# palavras no nome do arquivo -> papel (pacotes sem .inf). Ordem importa: mais especifico primeiro.
+NAME_HINTS = [
+    ("AppStarting", ("working", "background", "appstarting", "work_", "busy_bg", "progress")),
+    ("Wait", ("busy", "wait", "loading", "ocupado")),
+    ("Help", ("help", "ajuda", "question")),
+    ("SizeNWSE", ("nwse", "diag1", "diagonal1", "dgn1", "diagonal_resize1", "resize_1", "diag_resize.")),
+    ("SizeNESW", ("nesw", "diag2", "diagonal2", "dgn2", "diagonal_resize2", "resize_2", "diag_resize2")),
+    ("SizeNS", ("vert", "ns_", "sizens", "vertical")),
+    ("SizeWE", ("horz", "hori", "we_", "sizewe", "horizontal")),
+    ("SizeAll", ("move", "sizeall", "mover")),
+    ("Crosshair", ("precision", "cross", "precisao")),
+    ("IBeam", ("text", "ibeam", "beam", "texto")),
+    ("NWPen", ("handwriting", "hardwriting", "pen", "write", "caneta")),
+    ("No", ("unavail", "unavralible", "no_", "not", "block", "bloque")),
+    ("UpArrow", ("alternate", "uparrow", "up_")),
+    ("Hand", ("link", "hand", "mao")),
+    ("Pin", ("pin", "location")),
+    ("Person", ("person", "people")),
+    ("Arrow", ("normal", "pointer", "arrow", "select", "default", "cursor")),
+]
+CUR_EXT = (".cur", ".ani")
+
+
+def _read_inf(path: Path) -> dict:
+    """Le um Install.inf de cursor e devolve {papel: nome_do_arquivo}."""
+    raw = path.read_bytes()
+    text = None
+    for enc in ("utf-16", "utf-8-sig", "cp1252"):
+        if enc == "utf-16" and not raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+            continue
+        try:
+            text = raw.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    if text is None:
+        text = raw.decode("latin1")
+    strings, section, scheme = {}, "", ""
+    for line in text.splitlines():
+        line = line.split(";")[0].strip() if not line.strip().startswith('"') else line.strip()
+        if not line:
+            continue
+        m = re.match(r"^\[(.+)\]$", line)
+        if m:
+            section = m.group(1).strip().lower()
+            continue
+        if section == "strings" and "=" in line:
+            k, v = line.split("=", 1)
+            strings[k.strip().lower()] = v.strip().strip('"')
+        elif section == "scheme.reg" and line.upper().startswith("HKCU") and "Schemes" in line:
+            scheme = line
+    out = {}
+    if scheme:
+        m = re.search(r'"([^"]*%[^"]*)"\s*$', scheme) or re.search(r',\s*"?([^"]+)"?\s*$', scheme)
+        if m:
+            parts = m.group(1).split(",")
+            for role, part in zip(INF_ORDER, parts):
+                val = re.sub(r"%([^%]+)%", lambda mm: strings.get(mm.group(1).lower(), ""), part.strip())
+                name = val.replace("/", "\\").split("\\")[-1].strip()
+                if name.lower().endswith(CUR_EXT):
+                    out[role] = name
+    return out
+
+
+def _guess_roles(files: list) -> dict:
+    out = {}
+    for role, keys in NAME_HINTS:
+        for f in files:
+            low = f.name.lower()
+            if f.name in out.values():
+                continue
+            if any(k in low for k in keys):
+                out[role] = f.name
+                break
+    return out
+
+
+def _first_image(data: bytes) -> tuple:
+    """(QImage, hotspot_x, hotspot_y, largura) do primeiro quadro de um .cur ou .ani."""
+    if data[:4] == b"RIFF":
+        i = 12
+        while i + 8 <= len(data):
+            cid, size = data[i:i + 4], struct.unpack("<I", data[i + 4:i + 8])[0]
+            if cid == b"LIST":
+                j, end = i + 12, i + 8 + size
+                while j + 8 <= end:
+                    sid, ss = data[j:j + 4], struct.unpack("<I", data[j + 4:j + 8])[0]
+                    if sid == b"icon":
+                        return _first_image(data[j + 8:j + 8 + ss])
+                    j += 8 + ss + (ss & 1)
+            i += 8 + size + (size & 1)
+        return QImage(), 0, 0, 32
+    if len(data) < 22:
+        return QImage(), 0, 0, 32
+    count = struct.unpack("<H", data[4:6])[0]
+    best = None
+    for n in range(count):
+        e = data[6 + n * 16: 22 + n * 16]
+        w = e[0] or 256
+        hx, hy = struct.unpack("<HH", e[4:8])
+        size, off = struct.unpack("<II", e[8:16])
+        if best is None or w > best[0]:
+            best = (w, hx, hy, size, off)
+    if best is None:
+        return QImage(), 0, 0, 32
+    w, hx, hy, size, off = best
+    blob = data[off:off + size]
+    if blob[:8] == b"\x89PNG\r\n\x1a\n":
+        img = QImage.fromData(blob, "PNG")
+    else:  # BMP dentro do .cur: monta um .ico com uma entrada para o Qt ler
+        hdr = struct.pack("<HHH", 0, 1, 1) + bytes([e for e in (w if w < 256 else 0, w if w < 256 else 0, 0, 0)]) + \
+            struct.pack("<HHII", 1, 32, size, 22)
+        img = QImage.fromData(hdr + blob, "ICO")
+    return img, hx, hy, w
+
+
+class Imported:
+    """Pacotes que o usuario importou, guardados em <pasta>/imported/<id>/ com meta.json."""
+
+    def __init__(self, folder: Path):
+        self.root = Path(folder) / "imported"
+        self.root.mkdir(parents=True, exist_ok=True)
+        self._cache = {}
+
+    def packs(self) -> list:
+        out = []
+        for d in sorted(self.root.iterdir(), key=lambda x: x.stat().st_mtime, reverse=True):
+            meta = d / "meta.json"
+            if meta.is_file():
+                try:
+                    out.append(("imp:" + d.name, json.loads(meta.read_text("utf-8"))))
+                except (OSError, ValueError) as exc:
+                    log.warning("meta invalido %s: %s", meta, exc)
+        return out
+
+    def meta(self, key: str) -> dict:
+        try:
+            return json.loads((self.root / key[4:] / "meta.json").read_text("utf-8"))
+        except (OSError, ValueError):
+            return {"name": "?", "roles": {}}
+
+    def path(self, key: str, role: str):
+        roles = self.meta(key).get("roles", {})
+        name = roles.get(role) or roles.get("Arrow")
+        return (self.root / key[4:] / name) if name else None
+
+    def image(self, key: str, role: str) -> tuple:
+        ck = (key, role)
+        if ck not in self._cache:
+            f = self.path(key, role)
+            try:
+                self._cache[ck] = _first_image(f.read_bytes()) if f else (QImage(), 0, 0, 32)
+            except OSError:
+                self._cache[ck] = (QImage(), 0, 0, 32)
+        return self._cache[ck]
+
+    def remove(self, key: str) -> None:
+        shutil.rmtree(self.root / key[4:], ignore_errors=True)
+        self._cache = {k: v for k, v in self._cache.items() if k[0] != key}
+
+    # ---------- importacao
+    def import_path(self, src: Path, password: str | None = None) -> list:
+        """Importa uma pasta ou .zip. Devolve os nomes dos pacotes novos."""
+        src = Path(src)
+        tmp = self.root.parent / "_import_tmp"
+        shutil.rmtree(tmp, ignore_errors=True)
+        tmp.mkdir(parents=True)
+        try:
+            if src.is_file() and src.suffix.lower() == ".zip":
+                with zipfile.ZipFile(src) as z:
+                    pwd = password.encode("utf-8") if password else None
+                    for info in z.infolist():
+                        low = info.filename.lower()
+                        if info.is_dir() or not low.endswith(CUR_EXT + (".inf",)):
+                            continue
+                        target = (tmp / info.filename).resolve()
+                        if not str(target).startswith(str(tmp.resolve())):
+                            continue  # caminho malicioso (../)
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        target.write_bytes(z.read(info, pwd=pwd))
+                base = tmp
+            elif src.is_dir():
+                base = src
+            else:
+                raise ValueError("Escolha uma pasta ou um arquivo .zip")
+            return self._scan(base)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def _scan(self, base: Path) -> list:
+        made = []
+        dirs = {f.parent for f in base.rglob("*") if f.is_file() and f.suffix.lower() in CUR_EXT}
+        for d in sorted(dirs):
+            files = [f for f in d.iterdir() if f.is_file() and f.suffix.lower() in CUR_EXT]
+            roles = {}
+            for inf in d.glob("*.inf"):
+                try:
+                    roles = _read_inf(inf)
+                except OSError:
+                    roles = {}
+                if roles:
+                    break
+            present = {f.name.lower(): f.name for f in files}
+            roles = {r: present[n.lower()] for r, n in roles.items() if n.lower() in present}
+            guess = _guess_roles(files)
+            for r, n in guess.items():
+                roles.setdefault(r, n)
+            if "Arrow" not in roles:
+                roles["Arrow"] = sorted(files)[0].name
+            rel = d.relative_to(base).parts
+            rel = [p for p in rel if p.lower() not in ("windows", "cursores normais", "cursores animados")
+                   and not p.lower().startswith("cursores 20")]
+            name = " · ".join(_pretty(p) for p in rel[-2:]) or _pretty(d.name)
+            pid = re.sub(r"[^a-z0-9]+", "_", "_".join(rel).lower()).strip("_")[:60] or "pacote"
+            dest = self.root / pid
+            shutil.rmtree(dest, ignore_errors=True)
+            dest.mkdir(parents=True)
+            for n in set(roles.values()):
+                shutil.copy2(d / n, dest / n)
+            animated = any(n.lower().endswith(".ani") for n in roles.values())
+            (dest / "meta.json").write_text(json.dumps({"name": name, "roles": roles, "animated": animated},
+                                                       ensure_ascii=False, indent=1), "utf-8")
+            made.append(name)
+        return made
+
+
+def _pretty(s: str) -> str:
+    s = re.sub(r"_by_.*$|\s+by\s+.*$|_[a-z0-9]{7}$", "", s, flags=re.I)
+    s = re.sub(r"\[.*?\]", "", s).replace("_", " ").strip()
+    return s[:1].upper() + s[1:] if s else s
+
+
+def _imp_pixmap(img: QImage, size: int) -> QPixmap:
+    if img.isNull():
+        return QPixmap()
+    return QPixmap.fromImage(img.scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+
+
 # ============================================================ Windows
 REG_PATH = r"Control Panel\Cursors"
 
@@ -300,7 +547,7 @@ def read_current() -> dict:
     import winreg
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, REG_PATH) as k:
-            for name in list(ROLES) + ["", "CursorBaseSize", "Scheme Source"]:
+            for name in ALL_ROLES + ["", "CursorBaseSize", "Scheme Source"]:
                 try:
                     out[name] = winreg.QueryValueEx(k, name)
                 except OSError:
@@ -308,6 +555,20 @@ def read_current() -> dict:
     except OSError as exc:
         log.warning("Lendo cursores: %s", exc)
     return {n: [v[0], v[1]] for n, v in out.items()}
+
+
+def apply_imported(store: "Imported", key: str, size_key: str) -> None:
+    import winreg
+    base = SIZES.get(size_key, SIZES["normal"])[1]
+    meta = store.meta(key)
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, REG_PATH, 0, winreg.KEY_SET_VALUE) as k:
+        for role in ALL_ROLES:
+            f = store.path(key, role)
+            if f is not None and (role in meta.get("roles", {}) or role in ROLES):
+                winreg.SetValueEx(k, role, 0, winreg.REG_EXPAND_SZ, str(f))
+        winreg.SetValueEx(k, "", 0, winreg.REG_SZ, f"SouzaPaper {meta.get('name', '')}")
+        winreg.SetValueEx(k, "CursorBaseSize", 0, winreg.REG_DWORD, base)
+    _notify()
 
 
 def apply_pack(pack: str, size_key: str, folder: Path) -> None:
@@ -328,7 +589,7 @@ def apply_pack(pack: str, size_key: str, folder: Path) -> None:
 def restore(backup: dict) -> None:
     import winreg
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, REG_PATH, 0, winreg.KEY_SET_VALUE) as k:
-        for role in ROLES:
+        for role in ALL_ROLES:
             val, typ = backup.get(role, ["", winreg.REG_EXPAND_SZ])
             winreg.SetValueEx(k, role, 0, typ, val)
         val, typ = backup.get("", ["Windows Default", winreg.REG_SZ])
@@ -345,15 +606,31 @@ def restore(backup: dict) -> None:
 
 # ============================================================ interface
 class PackCard(QPushButton):
-    def __init__(self, key: str):
+    remove = Signal(str)
+
+    def __init__(self, key: str, store: "Imported | None" = None):
         super().__init__()
         self.key = key
+        if key.startswith("imp:"):
+            meta = store.meta(key)
+            self.label = (meta.get("name", ""), ("Animado · " if meta.get("animated") else "") + "Seu pacote")
+            self.icons = [_imp_pixmap(store.image(key, r)[0], 64) for r in ("Arrow", "Hand", "IBeam", "Wait")]
+            self.setContextMenuPolicy(Qt.CustomContextMenu)
+            self.customContextMenuRequested.connect(self._menu)
+        else:
+            self.label = PACKS[key][:2]
+            self.icons = [QPixmap.fromImage(render(key, r, 64)) for r in ("Arrow", "Hand", "IBeam", "Wait")]
         self.setCheckable(True)
         self.setCursor(Qt.PointingHandCursor)
         self.setFixedHeight(112)
         self.setMinimumWidth(170)
         self.setStyleSheet("QPushButton { background: transparent; border: none; }")
-        self.icons = [QPixmap.fromImage(render(key, r, 64)) for r in ("Arrow", "Hand", "IBeam", "Wait")]
+
+    def _menu(self, pos) -> None:
+        m = QMenu(self)
+        a = m.addAction("Remover este pacote")
+        if m.exec(self.mapToGlobal(pos)) is a:
+            self.remove.emit(self.key)
 
     def paintEvent(self, _e) -> None:
         p = QPainter(self)
@@ -373,6 +650,8 @@ class PackCard(QPushButton):
         n = len(self.icons)
         step = bg.width() / n
         for i, pm in enumerate(self.icons):
+            if pm.isNull():
+                continue
             p.drawPixmap(QRectF(bg.x() + i * step + step / 2 - 18, bg.y() + 10, 36, 36), pm, QRectF(pm.rect()))
         p.setPen(QColor("#EEF1F8"))
         f = QFont(self.font())
@@ -380,21 +659,22 @@ class PackCard(QPushButton):
         f.setBold(True)
         p.setFont(f)
         p.drawText(QRectF(r.x() + 12, bg.bottom() + 6, r.width() - 20, 20), Qt.AlignLeft | Qt.AlignVCenter,
-                   PACKS[self.key][0])
+                   p.fontMetrics().elidedText(self.label[0], Qt.ElideRight, int(r.width() - 20)))
         f.setPixelSize(11)
         f.setBold(False)
         p.setFont(f)
         p.setPen(QColor(v3.MUTED))
         p.drawText(QRectF(r.x() + 12, bg.bottom() + 24, r.width() - 20, 18), Qt.AlignLeft | Qt.AlignVCenter,
-                   PACKS[self.key][1])
+                   self.label[1])
         p.end()
 
 
 class CursorStage(QWidget):
     """Area de teste: passe o mouse e veja o cursor; mostra todos os cursores do pacote."""
 
-    def __init__(self):
+    def __init__(self, store: "Imported"):
         super().__init__()
+        self.store = store
         self.pack = "clean_white"
         self.size = 32
         self.icons = []
@@ -403,8 +683,11 @@ class CursorStage(QWidget):
 
     def set_pack(self, pack: str, size: int) -> None:
         self.pack, self.size = pack, size
-        self.icons = [(r, QPixmap.fromImage(render(pack, r, 96))) for r in SHOW]
-        self.setCursor(preview_cursor(pack, "Arrow", size))
+        if pack.startswith("imp:"):
+            self.icons = [(r, _imp_pixmap(self.store.image(pack, r)[0], 96)) for r in SHOW]
+        else:
+            self.icons = [(r, QPixmap.fromImage(render(pack, r, 96))) for r in SHOW]
+        self.setCursor(self._cursor("Arrow"))
         self.update()
 
     def mouseMoveEvent(self, e) -> None:
@@ -412,10 +695,20 @@ class CursorStage(QWidget):
         cells = self._cells()
         for role, rc in cells:
             if rc.contains(e.position()):
-                self.setCursor(preview_cursor(self.pack, role, self.size))
+                self.setCursor(self._cursor(role))
                 return
         if y >= 0:
-            self.setCursor(preview_cursor(self.pack, "Arrow", self.size))
+            self.setCursor(self._cursor("Arrow"))
+
+    def _cursor(self, role: str) -> QCursor:
+        if not self.pack.startswith("imp:"):
+            return preview_cursor(self.pack, role, self.size)
+        img, hx, hy, w = self.store.image(self.pack, role)
+        if img.isNull():
+            return QCursor(Qt.ArrowCursor)
+        k = self.size / max(1, img.width())
+        pm = QPixmap.fromImage(img.scaled(self.size, self.size, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        return QCursor(pm, int(hx * k), int(hy * k))
 
     def _cells(self) -> list:
         r = QRectF(self.rect()).adjusted(16, 70, -16, -16)
@@ -455,7 +748,7 @@ class CursorStage(QWidget):
             p.setBrush(QColor(255, 255, 255, 28))
             p.drawRoundedRect(rc, 14, 14)
             pm = icons.get(role)
-            if pm:
+            if pm and not pm.isNull():
                 s = min(52.0, rc.height() - 30)
                 p.drawPixmap(QRectF(rc.center().x() - s / 2, rc.y() + 10, s, s), pm, QRectF(pm.rect()))
             p.setPen(QColor(255, 255, 255, 220))
@@ -476,27 +769,46 @@ class MousePage(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(16)
 
+        self.store = Imported(self.folder)
         left = QFrame(objectName="card")
-        left.setFixedWidth(420)
+        left.setFixedWidth(430)
         lv = QVBoxLayout(left)
-        lv.setContentsMargins(16, 18, 16, 16)
+        lv.setContentsMargins(16, 18, 10, 16)
         lv.setSpacing(10)
+        head = QHBoxLayout()
         t = QLabel("Estilos de cursor")
         t.setStyleSheet("font-size: 20px; font-weight: 800; background: transparent;")
-        lv.addWidget(t)
-        grid = QGridLayout()
-        grid.setSpacing(8)
-        grp = QButtonGroup(self)
+        head.addWidget(t)
+        head.addStretch(1)
+        self.import_btn = QPushButton("  Importar")
+        self.import_btn.setIcon(QIcon(v3.icon_pixmap("download", "#FFFFFF", 14)))
+        self.import_btn.setFixedHeight(34)
+        self.import_btn.setCursor(Qt.PointingHandCursor)
+        self.import_btn.setToolTip("Adicione seus cursores (.zip ou pasta com .cur/.ani)")
+        self.import_btn.setStyleSheet("QPushButton { border-radius: 17px; padding: 0 16px; font-size: 12px; font-weight: 700;"
+                                      " background: %s; color: white; border: none; }"
+                                      "QPushButton::menu-indicator { width: 0; }" % QColor(v3.ACCENT).name())
+        menu = QMenu(self.import_btn)
+        menu.addAction("Arquivo .zip…", lambda: self.import_pack(True))
+        menu.addAction("Pasta…", lambda: self.import_pack(False))
+        self.import_btn.setMenu(menu)
+        head.addWidget(self.import_btn)
+        head.addSpacing(6)
+        lv.addLayout(head)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
+        self.list_host = QWidget()
+        self.list_lay = QVBoxLayout(self.list_host)
+        self.list_lay.setContentsMargins(0, 0, 6, 0)
+        self.list_lay.setSpacing(8)
+        self.scroll.setWidget(self.list_host)
+        lv.addWidget(self.scroll, 1)
+        self.grp = QButtonGroup(self)
         self.cards = {}
-        for i, key in enumerate(PACKS):
-            c = PackCard(key)
-            c.setChecked(cfg["pack"] == key)
-            c.clicked.connect(lambda _c=False, k=key: self._pick(k))
-            grp.addButton(c)
-            grid.addWidget(c, i // 2, i % 2)
-            self.cards[key] = c
-        lv.addLayout(grid)
-        lv.addStretch(1)
+        self._build_list()
         root.addWidget(left)
 
         right = QFrame(objectName="card")
@@ -506,7 +818,7 @@ class MousePage(QWidget):
         self.title = QLabel("")
         self.title.setStyleSheet("font-size: 20px; font-weight: 800; background: transparent;")
         rv.addWidget(self.title)
-        self.stage = CursorStage()
+        self.stage = CursorStage(self.store)
         rv.addWidget(self.stage, 1)
         row = QHBoxLayout()
         row.setSpacing(6)
@@ -550,9 +862,115 @@ class MousePage(QWidget):
     def cfg(self) -> dict:
         return self.main.config.data["cursor"]
 
+    def _section(self, text: str) -> None:
+        lb = QLabel(text)
+        lb.setStyleSheet("background: transparent; font-size: 12px; font-weight: 700; color: %s;" % QColor(v3.MUTED).name())
+        self.list_lay.addWidget(lb)
+
+    def _build_list(self) -> None:
+        while self.list_lay.count():
+            it = self.list_lay.takeAt(0)
+            w = it.widget()
+            if w is not None:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
+            elif it.layout() is not None:
+                lay = it.layout()
+                while lay.count():
+                    ww = lay.takeAt(0).widget()
+                    if ww is not None:
+                        self.grp.removeButton(ww)
+                        ww.hide()
+                        ww.setParent(None)
+                        ww.deleteLater()
+        self.cards = {}
+        mine = [k for k, _m in self.store.packs()]
+        if self.cfg["pack"].startswith("imp:") and self.cfg["pack"] not in mine:
+            self.cfg["pack"] = "clean_white"
+        groups = []
+        if mine:
+            groups.append(("SEUS PACOTES · botão direito para remover", mine))
+        else:
+            hint = QLabel("Tem cursores baixados? Clique em <b>Importar</b> e escolha o .zip ou a pasta. "
+                          "O app encontra todos os pacotes sozinho.", wordWrap=True)
+            hint.setStyleSheet("background: rgba(255,255,255,0.06); border-radius: 12px; padding: 10px;"
+                               "font-size: 12px;")
+            self.list_lay.addWidget(hint)
+        groups.append(("DO SOUZAPAPER", list(PACKS)))
+        for title, keys in groups:
+            self._section(title)
+            grid = QGridLayout()
+            grid.setSpacing(8)
+            for i, key in enumerate(keys):
+                c = PackCard(key, self.store)
+                c.setChecked(self.cfg["pack"] == key)
+                c.clicked.connect(lambda _c=False, k=key: self._pick(k))
+                c.remove.connect(self.remove_pack)
+                self.grp.addButton(c)
+                grid.addWidget(c, i // 2, i % 2)
+                self.cards[key] = c
+            self.list_lay.addLayout(grid)
+        self.list_lay.addStretch(1)
+
+    def _name(self, key: str) -> str:
+        return self.store.meta(key).get("name", "") if key.startswith("imp:") else PACKS[key][0]
+
+    def import_pack(self, as_zip: bool) -> None:
+        if as_zip:
+            path, _f = QFileDialog.getOpenFileName(self, "Escolha o .zip dos cursores", "", "Zip (*.zip)")
+        else:
+            path = QFileDialog.getExistingDirectory(self, "Escolha a pasta dos cursores")
+        if not path:
+            return
+        pwd = None
+        for _try in range(3):
+            try:
+                made = self.store.import_path(Path(path), pwd)
+                break
+            except RuntimeError as exc:  # zip com senha
+                if "password" not in str(exc).lower() and "encrypted" not in str(exc).lower() \
+                        and "bad password" not in str(exc).lower():
+                    self.status.setText(f"Não consegui importar: {exc}")
+                    return
+                pwd, ok = QInputDialog.getText(self, "Zip com senha",
+                                               "Esse .zip tem senha. Digite a senha:" if pwd is None
+                                               else "Senha errada. Tente de novo:", QLineEdit.Password)
+                if not ok:
+                    return
+            except NotImplementedError:
+                self.status.setText("Esse .zip usa criptografia AES. Extraia no PC e importe a pasta.")
+                return
+            except (OSError, ValueError, zipfile.BadZipFile) as exc:
+                self.status.setText(f"Não consegui importar: {exc}")
+                self.main.sounds.play("error")
+                return
+        else:
+            return
+        if not made:
+            self.status.setText("Não achei nenhum cursor (.cur ou .ani) aí.")
+            return
+        self.cfg["pack"] = "imp:" + sorted(self.store.root.iterdir(), key=lambda x: x.stat().st_mtime)[-1].name
+        self.main.config.save()
+        self._build_list()
+        self.status.setText(f"{len(made)} pacote(s) importado(s). Escolha um e clique em Aplicar cursor.")
+        self.main.sounds.play("success")
+        self._refresh()
+
+    def remove_pack(self, key: str) -> None:
+        if self.cfg.get("active") == key:
+            self.status.setText("Esse pacote está em uso. Volte ao padrão do Windows antes de remover.")
+            return
+        self.store.remove(key)
+        if self.cfg["pack"] == key:
+            self.cfg["pack"] = "clean_white"
+        self.main.config.save()
+        self._build_list()
+        self._refresh()
+
     def _refresh(self) -> None:
         pack = self.cfg["pack"]
-        self.title.setText(f"{PACKS[pack][0]}" + ("  ·  em uso" if self.cfg.get("active") == pack else ""))
+        self.title.setText(self._name(pack) + ("  ·  em uso" if self.cfg.get("active") == pack else ""))
         self.stage.set_pack(pack, SIZES[self.cfg["size"]][1])
         self.reset_btn.setVisible(bool(self.cfg.get("active")))
 
@@ -573,7 +991,10 @@ class MousePage(QWidget):
         try:
             if not self.cfg.get("backup"):
                 self.cfg["backup"] = read_current()
-            apply_pack(self.cfg["pack"], self.cfg["size"], self.folder)
+            if self.cfg["pack"].startswith("imp:"):
+                apply_imported(self.store, self.cfg["pack"], self.cfg["size"])
+            else:
+                apply_pack(self.cfg["pack"], self.cfg["size"], self.folder)
         except OSError as exc:
             self.status.setText(f"Não consegui trocar o cursor: {exc}")
             self.main.sounds.play("error")
