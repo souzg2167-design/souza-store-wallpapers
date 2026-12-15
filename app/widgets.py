@@ -1,0 +1,1080 @@
+"""Aba "Personalizar": widgets na area de trabalho (estilo Rainmeter), sem programa externo.
+
+- Os widgets sao desenhados por funcoes de pintura compartilhadas entre a pre-visualizacao
+  (dentro do app) e a janela da area de trabalho (DesktopOverlay).
+- DesktopOverlay: janela transparente do tamanho do monitor, sempre no fundo, que so recebe
+  clique onde existe widget (mascara); o resto do clique vai para a area de trabalho.
+- WidgetData: relogio, sistema (CPU/RAM), lixeira, clima (Open-Meteo, sem chave),
+  musica tocando (controles de midia do Windows) e barras do som (captura do audio do PC).
+  Cada fonte e opcional: se a biblioteca nao existir ou falhar, o widget mostra um texto neutro.
+"""
+from __future__ import annotations
+
+import ctypes
+import json
+import logging
+import math
+import sys
+import threading
+import time
+import urllib.parse
+import urllib.request
+from datetime import datetime
+
+from PySide6.QtCore import QObject, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QGuiApplication, QLinearGradient, QPainter, QPainterPath,
+                           QPen, QPixmap, QRegion)
+from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
+                               QScrollArea, QSlider, QVBoxLayout, QWidget)
+
+import ui_v3 as v3
+
+log = logging.getLogger("souzapaper.widgets")
+
+DIAS = ["SEGUNDA", "TERÇA", "QUARTA", "QUINTA", "SEXTA", "SÁBADO", "DOMINGO"]
+DIAS_CURTO = ["Segunda-feira", "Terça-feira", "Quarta-feira", "Quinta-feira", "Sexta-feira", "Sábado", "Domingo"]
+MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro",
+         "outubro", "novembro", "dezembro"]
+
+KINDS = {  # tipo: (nome, descricao, tamanho base em px num monitor 1920 de largura)
+    "day":     ("Dia e data", "Dia da semana grande, data e hora", (760, 190)),
+    "clock":   ("Relógio grande", "Hora gigante com a data embaixo", (420, 150)),
+    "media":   ("Música tocando", "Spotify, YouTube ou qualquer player do Windows", (380, 100)),
+    "viz":     ("Barras do som", "Barras que dançam com o áudio do PC", (760, 170)),
+    "weather": ("Clima", "Cidade e temperatura (Open-Meteo)", (230, 70)),
+    "system":  ("Sistema", "Uso de CPU e memória RAM", (260, 120)),
+    "recycle": ("Lixeira", "Arquivos e tamanho, clique para esvaziar", (170, 70)),
+}
+
+# estilos prontos (arte original): posicoes em fracao do monitor (centro do widget) e escala
+STYLES = {
+    "minimal": ("Minimal Day", "Dia grande, música e clima", "#FFFFFF", "#FF9A3D", "thin", {
+        "day": (0.5, 0.30, 1.0), "media": (0.5, 0.50, 1.0), "weather": (0.30, 0.70, 1.0),
+        "recycle": (0.72, 0.70, 1.0)}),
+    "sunset": ("Sunset Clock", "Hora gigante, barras do som e clima", "#15101A", "#15101A", "thin", {
+        "clock": (0.36, 0.30, 1.0), "media": (0.60, 0.29, 0.8), "weather": (0.75, 0.30, 0.9),
+        "viz": (0.5, 0.56, 1.0)}),
+    "neon": ("Neon HUD", "Relógio digital e anéis de sistema", "#7CF7FF", "#FF2BD6", "bold", {
+        "clock": (0.5, 0.33, 0.9), "system": (0.5, 0.56, 1.1), "weather": (0.82, 0.12, 0.9)}),
+    "corner": ("Clean Corner", "Discreto no canto da tela", "#FFFFFF", "#4C82FF", "thin", {
+        "clock": (0.84, 0.14, 0.55), "weather": (0.84, 0.26, 0.85), "recycle": (0.84, 0.34, 0.85),
+        "media": (0.84, 0.86, 0.8)}),
+}
+
+
+def default_config() -> dict:
+    return {"enabled": False, "style": "minimal", "monitor": "", "city": "São Paulo",
+            "color": "", "accent": "", "font": "", "opacity": 90, "items": {}}
+
+
+def layout_of(cfg: dict) -> dict:
+    """Itens efetivos: estilo base + ajustes do usuario (on/x/y/s)."""
+    st = STYLES.get(cfg.get("style"), STYLES["minimal"])
+    out = {}
+    for k in KINDS:
+        base = st[5].get(k)
+        user = cfg.get("items", {}).get(cfg.get("style", ""), {}).get(k, {})
+        on = user.get("on", base is not None)
+        x, y, s = base if base else (0.5, 0.5, 1.0)
+        out[k] = {"on": on, "x": user.get("x", x), "y": user.get("y", y), "s": user.get("s", s)}
+    return out
+
+
+# ============================================================ dados
+class WidgetData(QObject):
+    changed = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.now = datetime.now()
+        self.cpu = 0.0
+        self.ram = 0.0
+        self.bin_files = 0
+        self.bin_bytes = 0
+        self.weather = None   # (cidade, temp, codigo)
+        self.media = None     # {"title","artist","pos","dur","playing"}
+        self.bars = [0.0] * 48
+        self.city = ""
+        self.need_viz = False
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._media_cmd = None
+        self.fast = QTimer(self, interval=1000)
+        self.fast.timeout.connect(self._tick)
+        self.viz_timer = QTimer(self, interval=40)
+        self.viz_timer.timeout.connect(self.changed.emit)
+        self.slow = QTimer(self, interval=20 * 60 * 1000)
+        self.slow.timeout.connect(self._weather_async)
+        self.running = False
+
+    # ---- ciclo ----
+    def start(self, city: str, need_viz: bool) -> None:
+        if city != self.city:
+            self.city = city
+            self.weather = None
+            self._weather_async()
+        self.need_viz = need_viz
+        if not self.running:
+            self.running = True
+            self._stop.clear()
+            self.fast.start()
+            self.slow.start()
+            threading.Thread(target=self._media_loop, daemon=True).start()
+            self._tick()
+        if need_viz and not getattr(self, "_viz_thread", None):
+            self._viz_thread = threading.Thread(target=self._viz_loop, daemon=True)
+            self._viz_thread.start()
+        self.viz_timer.setInterval(40)
+        if need_viz:
+            self.viz_timer.start()
+        else:
+            self.viz_timer.stop()
+
+    def stop(self) -> None:
+        self.running = False
+        self._stop.set()
+        self._viz_thread = None
+        self.fast.stop()
+        self.slow.stop()
+        self.viz_timer.stop()
+
+    def _tick(self) -> None:
+        self.now = datetime.now()
+        try:
+            import psutil
+            self.cpu = psutil.cpu_percent(interval=None)
+            self.ram = psutil.virtual_memory().percent
+        except Exception:  # noqa: BLE001 - widget mostra 0%
+            pass
+        if self.now.second % 10 == 0 or not self.bin_files:
+            self._recycle()
+        self.changed.emit()
+
+    # ---- lixeira ----
+    def _recycle(self) -> None:
+        if sys.platform != "win32":
+            return
+
+        class Info(ctypes.Structure):
+            _fields_ = [("cbSize", ctypes.c_uint32), ("i64Size", ctypes.c_int64), ("i64NumItems", ctypes.c_int64)]
+        info = Info()
+        info.cbSize = ctypes.sizeof(Info)
+        try:
+            if ctypes.windll.shell32.SHQueryRecycleBinW(None, ctypes.byref(info)) == 0:
+                self.bin_files, self.bin_bytes = int(info.i64NumItems), int(info.i64Size)
+        except Exception as exc:  # noqa: BLE001
+            log.debug("Lixeira: %s", exc)
+
+    def empty_recycle(self) -> None:
+        if sys.platform == "win32":
+            try:
+                ctypes.windll.shell32.SHEmptyRecycleBinW(None, None, 0)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("Esvaziar lixeira: %s", exc)
+        self._recycle()
+        self.changed.emit()
+
+    # ---- clima (Open-Meteo, sem chave) ----
+    def _weather_async(self) -> None:
+        if self.city:
+            threading.Thread(target=self._weather, args=(self.city,), daemon=True).start()
+
+    def _weather(self, city: str) -> None:
+        try:
+            q = urllib.parse.urlencode({"name": city, "count": 1, "language": "pt"})
+            with urllib.request.urlopen(f"https://geocoding-api.open-meteo.com/v1/search?{q}", timeout=12) as r:
+                res = json.load(r).get("results") or []
+            if not res:
+                self.weather = (city, None, -1)
+                return
+            g = res[0]
+            q = urllib.parse.urlencode({"latitude": g["latitude"], "longitude": g["longitude"],
+                                        "current": "temperature_2m,weather_code"})
+            with urllib.request.urlopen(f"https://api.open-meteo.com/v1/forecast?{q}", timeout=12) as r:
+                cur = json.load(r)["current"]
+            self.weather = (g.get("name", city), round(cur["temperature_2m"]), int(cur["weather_code"]))
+        except Exception as exc:  # noqa: BLE001
+            log.info("Clima indisponivel: %s", exc)
+            self.weather = (city, None, -1)
+
+    # ---- musica (controles de midia do Windows) ----
+    def media_command(self, cmd: str) -> None:
+        self._media_cmd = cmd
+
+    def _media_loop(self) -> None:
+        try:
+            import asyncio
+            from winrt.windows.media.control import \
+                GlobalSystemMediaTransportControlsSessionManager as Manager
+        except Exception as exc:  # noqa: BLE001
+            log.info("Controles de midia indisponiveis: %s", exc)
+            return
+
+        async def once():
+            mgr = await Manager.request_async()
+            ses = mgr.get_current_session()
+            if ses is None:
+                return None
+            cmd, self._media_cmd = self._media_cmd, None
+            if cmd == "toggle":
+                await ses.try_toggle_play_pause_async()
+            elif cmd == "next":
+                await ses.try_skip_next_async()
+            elif cmd == "prev":
+                await ses.try_skip_previous_async()
+            props = await ses.try_get_media_properties_async()
+            tl = ses.get_timeline_properties()
+            info = ses.get_playback_info()
+            pos = tl.position.total_seconds() if hasattr(tl.position, "total_seconds") else tl.position.duration / 1e7
+            end = tl.end_time.total_seconds() if hasattr(tl.end_time, "total_seconds") else tl.end_time.duration / 1e7
+            playing = int(info.playback_status) == 4
+            if playing:  # o Windows atualiza a posicao devagar: estima pelo relogio
+                last = tl.last_updated_time
+                try:
+                    age = (datetime.now(last.tzinfo) - last).total_seconds() if hasattr(last, "tzinfo") else 0
+                except Exception:  # noqa: BLE001
+                    age = 0
+                pos = min(end, pos + max(0.0, age))
+            return {"title": props.title or "", "artist": props.artist or "", "pos": pos, "dur": end,
+                    "playing": playing}
+
+        loop = asyncio.new_event_loop()
+        while not self._stop.is_set():
+            try:
+                self.media = loop.run_until_complete(once())
+            except Exception as exc:  # noqa: BLE001
+                log.debug("Midia: %s", exc)
+                self.media = None
+            for _ in range(10):
+                if self._stop.is_set() or self._media_cmd:
+                    break
+                time.sleep(0.1)
+        loop.close()
+
+    # ---- barras do som (WASAPI loopback) ----
+    def _viz_loop(self) -> None:
+        me = threading.current_thread()
+        try:
+            import numpy as np
+            import pyaudiowpatch as pyaudio
+        except Exception as exc:  # noqa: BLE001
+            log.info("Barras do som indisponiveis: %s", exc)
+            self._fake_bars(me)
+            return
+        pa = None
+        stream = None
+        try:
+            pa = pyaudio.PyAudio()
+            wasapi = pa.get_host_api_info_by_type(pyaudio.paWASAPI)
+            spk = pa.get_device_info_by_index(wasapi["defaultOutputDevice"])
+            if not spk.get("isLoopbackDevice"):
+                spk = next((d for d in pa.get_loopback_device_info_generator() if spk["name"] in d["name"]), None)
+            if spk is None:
+                raise OSError("sem dispositivo de loopback")
+            rate, ch, n = int(spk["defaultSampleRate"]), max(1, int(spk["maxInputChannels"])), 2048
+            stream = pa.open(format=pyaudio.paInt16, channels=ch, rate=rate, input=True,
+                             input_device_index=spk["index"], frames_per_buffer=n)
+            nb = len(self.bars)
+            edges = np.logspace(np.log10(40), np.log10(min(16000, rate / 2 - 1)), nb + 1)
+            freqs = np.fft.rfftfreq(n, 1 / rate)
+            win = np.hanning(n)
+            while getattr(self, "_viz_thread", None) is me and not self._stop.is_set():
+                raw = stream.read(n, exception_on_overflow=False)
+                data = np.frombuffer(raw, dtype=np.int16).astype(np.float32)
+                data = data.reshape(-1, ch).mean(axis=1)[:n] / 32768.0
+                if len(data) < n:
+                    continue
+                spec = np.abs(np.fft.rfft(data * win))
+                vals = []
+                for a, b in zip(edges[:-1], edges[1:]):
+                    m = spec[(freqs >= a) & (freqs < b)]
+                    vals.append(float(m.max()) if m.size else 0.0)
+                vals = np.log10(1 + np.array(vals) * 6) / 2.2
+                with self._lock:
+                    self.bars = [max(min(1.0, float(v)), old * 0.82) for v, old in zip(vals, self.bars)]
+        except Exception as exc:  # noqa: BLE001
+            log.info("Captura de audio falhou: %s", exc)
+            self._fake_bars(me)
+        finally:
+            try:
+                if stream:
+                    stream.close()
+                if pa:
+                    pa.terminate()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _fake_bars(self, me) -> None:
+        """Sem captura de audio: barras baixinhas respirando (so enfeite)."""
+        t = 0.0
+        while getattr(self, "_viz_thread", None) is me and not self._stop.is_set():
+            t += 0.05
+            playing = bool(self.media and self.media.get("playing"))
+            amp = 0.35 if playing else 0.06
+            self.bars = [amp * (0.4 + 0.6 * abs(math.sin(t * 2.1 + i * 0.7) * math.sin(t * 0.9 + i * 0.31)))
+                         for i in range(len(self.bars))]
+            time.sleep(0.05)
+
+
+# ============================================================ pintura
+def _font(family_style: str, px: float, weight: int = 300, spacing: float = 0) -> QFont:
+    f = QFont("Bahnschrift" if family_style == "thin" else "Manrope")
+    f.setStyleStrategy(QFont.PreferAntialias)
+    if family_style == "thin":
+        f.setFamilies(["Bahnschrift", "Segoe UI", "Manrope"])
+        f.setWeight(QFont.Weight(weight))
+    else:
+        f.setFamilies(["Manrope", "Segoe UI"])
+        f.setWeight(QFont.Weight(max(600, weight)))
+    f.setPixelSize(max(6, int(px)))
+    if spacing:
+        f.setLetterSpacing(QFont.AbsoluteSpacing, spacing)
+    return f
+
+
+def _text(p, rect, flags, text, font, color) -> None:
+    p.setFont(font)
+    p.setPen(color)
+    p.drawText(rect, flags, text)
+
+
+def weather_icon(p: QPainter, c: QPointF, r: float, code: int, color: QColor, accent: QColor) -> None:
+    p.save()
+    p.setBrush(Qt.NoBrush)
+    sunny = code in (0, 1)
+    cloudy = code >= 2 or code < 0
+    if sunny or code == 2:
+        sc = QPointF(c.x() - (r * 0.25 if cloudy else 0), c.y() - (r * 0.2 if cloudy else 0))
+        sr = r * (0.42 if cloudy else 0.55)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#FFD23D") if accent.lightness() > 40 else accent)
+        p.drawEllipse(sc, sr, sr)
+        p.setPen(QPen(QColor("#FFD23D"), max(1.5, r * 0.08), Qt.SolidLine, Qt.RoundCap))
+        for k in range(8):
+            a = k * math.pi / 4
+            p.drawLine(QPointF(sc.x() + math.cos(a) * sr * 1.3, sc.y() + math.sin(a) * sr * 1.3),
+                       QPointF(sc.x() + math.cos(a) * sr * 1.6, sc.y() + math.sin(a) * sr * 1.6))
+    if cloudy and not sunny:
+        path = QPainterPath()
+        cx, cy = c.x() + r * 0.1, c.y() + r * 0.15
+        path.addRoundedRect(QRectF(cx - r * 0.75, cy, r * 1.5, r * 0.5), r * 0.25, r * 0.25)
+        path.addEllipse(QPointF(cx - r * 0.25, cy + r * 0.02), r * 0.36, r * 0.36)
+        path.addEllipse(QPointF(cx + r * 0.22, cy - r * 0.08), r * 0.45, r * 0.45)
+        p.setPen(QPen(color, max(1.4, r * 0.07)))
+        p.setBrush(QColor(color.red(), color.green(), color.blue(), 40))
+        p.drawPath(path.simplified())
+        if code >= 51:  # chuva
+            p.setPen(QPen(color, max(1.2, r * 0.06), Qt.SolidLine, Qt.RoundCap))
+            for k in range(3):
+                x = cx - r * 0.4 + k * r * 0.4
+                p.drawLine(QPointF(x, cy + r * 0.65), QPointF(x - r * 0.1, cy + r * 0.9))
+    p.restore()
+
+
+def paint_widget(p: QPainter, kind: str, rect: QRectF, d: WidgetData, color: QColor, accent: QColor,
+                 font: str, k: float, hot: dict = None) -> None:
+    """Desenha um widget em rect. k = escala (1.0 = monitor 1920). hot recebe areas clicaveis."""
+    now = d.now
+    sh = QColor(0, 0, 0, 70) if color.lightness() > 128 else QColor(255, 255, 255, 40)
+    ctr = Qt.AlignHCenter | Qt.AlignVCenter
+    if kind == "day":
+        f = _font(font, 92 * k, 200, 26 * k)
+        name = DIAS[now.weekday()]
+        _text(p, QRectF(rect.x(), rect.y() + 1.5 * k, rect.width(), 110 * k), ctr, name, f, sh)
+        _text(p, QRectF(rect.x(), rect.y(), rect.width(), 110 * k), ctr, name, f, color)
+        _text(p, QRectF(rect.x(), rect.y() + 112 * k, rect.width(), 30 * k), ctr,
+              f"{now.day} DE {MESES[now.month - 1].upper()}, {now.year}.", _font(font, 19 * k, 600, 3 * k), color)
+        _text(p, QRectF(rect.x(), rect.y() + 150 * k, rect.width(), 30 * k), ctr,
+              f"- {now:%H:%M} -", _font(font, 19 * k, 600, 3 * k), color)
+    elif kind == "clock":
+        f = _font(font, 120 * k, 150 if font == "thin" else 700, 2 * k)
+        _text(p, QRectF(rect.x(), rect.y(), rect.width(), 118 * k), ctr, f"{now:%H:%M}", f, color)
+        _text(p, QRectF(rect.x(), rect.y() + 118 * k, rect.width(), 28 * k), ctr,
+              f"{DIAS_CURTO[now.weekday()]}, {now.day} de {MESES[now.month - 1]} {now.year}.",
+              _font(font, 17 * k, 350), color)
+    elif kind == "media":
+        m = d.media
+        title = (m or {}).get("title") or "Nada tocando"
+        artist = (m or {}).get("artist") or "Abra o Spotify ou um vídeo"
+        _text(p, QRectF(rect.x(), rect.y(), rect.width(), 26 * k), ctr, artist, _font(font, 17 * k, 350), color)
+        _text(p, QRectF(rect.x(), rect.y() + 24 * k, rect.width(), 26 * k), ctr, title, _font(font, 17 * k, 350), color)
+        y = rect.y() + 58 * k
+        if m and m.get("dur"):
+            bw = rect.width() * 0.8
+            bx = rect.center().x() - bw / 2
+            p.setPen(QPen(QColor(color.red(), color.green(), color.blue(), 110), max(1.0, 1.6 * k)))
+            p.drawLine(QPointF(bx, y), QPointF(bx + bw, y))
+            fr = max(0.0, min(1.0, m["pos"] / max(1.0, m["dur"])))
+            p.setPen(QPen(color, max(1.2, 2.2 * k)))
+            p.drawLine(QPointF(bx, y), QPointF(bx + bw * fr, y))
+            p.setPen(Qt.NoPen)
+            p.setBrush(color)
+            p.drawEllipse(QPointF(bx + bw * fr, y), 3.5 * k, 3.5 * k)
+        cy = y + 22 * k
+        s = 9 * k
+        p.setPen(Qt.NoPen)
+        p.setBrush(accent)
+        for i, which in enumerate(("prev", "toggle", "next")):
+            cx = rect.center().x() + (i - 1) * 46 * k
+            if hot is not None:
+                hot[which] = QRectF(cx - 18 * k, cy - 16 * k, 36 * k, 32 * k)
+            if which == "toggle":
+                if m and m.get("playing"):
+                    p.drawRect(QRectF(cx - s * 0.7, cy - s, s * 0.5, 2 * s))
+                    p.drawRect(QRectF(cx + s * 0.2, cy - s, s * 0.5, 2 * s))
+                else:
+                    p.drawPolygon([QPointF(cx - s * 0.6, cy - s), QPointF(cx + s * 0.9, cy), QPointF(cx - s * 0.6, cy + s)])
+            else:
+                dr = -1 if which == "prev" else 1
+                for off in (-0.55, 0.45):
+                    x0 = cx + dr * off * s
+                    p.drawPolygon([QPointF(x0 - dr * s * 0.5, cy - s * 0.75), QPointF(x0 + dr * s * 0.5, cy),
+                                   QPointF(x0 - dr * s * 0.5, cy + s * 0.75)])
+    elif kind == "viz":
+        bars = list(d.bars)
+        n = len(bars)
+        base = rect.y() + rect.height() * 0.7
+        gap = rect.width() / n
+        bw = max(1.5, gap * 0.62)
+        for i, v in enumerate(bars):
+            h = max(1.5, v * rect.height() * 0.68)
+            x = rect.x() + i * gap + (gap - bw) / 2
+            p.fillRect(QRectF(x, base - h, bw, h), color)
+            g = QLinearGradient(0, base, 0, base + h * 0.4)
+            c2 = QColor(color)
+            c2.setAlpha(110)
+            g.setColorAt(0, c2)
+            c2.setAlpha(0)
+            g.setColorAt(1, c2)
+            p.fillRect(QRectF(x, base + 1.5 * k, bw, h * 0.4), g)
+        p.setPen(QPen(QColor(color.red(), color.green(), color.blue(), 140), max(1.0, k)))
+        p.drawLine(QPointF(rect.x() - 40 * k, base), QPointF(rect.right() + 40 * k, base))
+    elif kind == "weather":
+        w = d.weather
+        weather_icon(p, QPointF(rect.x() + 32 * k, rect.center().y()), 28 * k, w[2] if w else 2, color, accent)
+        city = (w[0] if w else d.city or "Clima").upper()
+        temp = f"{w[1]}°C" if w and w[1] is not None else "--°"
+        _text(p, QRectF(rect.x() + 72 * k, rect.y() + 8 * k, rect.width(), 28 * k), Qt.AlignLeft | Qt.AlignVCenter,
+              city, _font(font, 20 * k, 600), color)
+        _text(p, QRectF(rect.x() + 72 * k, rect.y() + 34 * k, rect.width(), 24 * k), Qt.AlignLeft | Qt.AlignVCenter,
+              temp, _font(font, 16 * k, 350), color)
+    elif kind == "system":
+        for i, (label, val) in enumerate((("CPU", d.cpu), ("RAM", d.ram))):
+            c = QPointF(rect.x() + rect.width() * (0.27 + i * 0.46), rect.y() + 52 * k)
+            r = 42 * k
+            p.setPen(QPen(QColor(color.red(), color.green(), color.blue(), 60), 6 * k, Qt.SolidLine, Qt.RoundCap))
+            p.setBrush(Qt.NoBrush)
+            p.drawEllipse(c, r, r)
+            p.setPen(QPen(accent, 6 * k, Qt.SolidLine, Qt.RoundCap))
+            p.drawArc(QRectF(c.x() - r, c.y() - r, 2 * r, 2 * r), 90 * 16, int(-360 * 16 * val / 100))
+            _text(p, QRectF(c.x() - r, c.y() - 14 * k, 2 * r, 22 * k), ctr, f"{val:.0f}%", _font(font, 18 * k, 700), color)
+            _text(p, QRectF(c.x() - r, c.y() + 6 * k, 2 * r, 18 * k), ctr, label, _font(font, 11 * k, 600, 2 * k), color)
+    elif kind == "recycle":
+        size = d.bin_bytes
+        txt = f"{size / 1024 ** 3:.1f} GB" if size > 1024 ** 3 else f"{size / 1024 ** 2:.0f} MB"
+        _text(p, QRectF(rect.x(), rect.y() + 6 * k, rect.width() - 44 * k, 24 * k), Qt.AlignRight | Qt.AlignVCenter,
+              "LIXEIRA", _font(font, 17 * k, 650), color)
+        _text(p, QRectF(rect.x(), rect.y() + 30 * k, rect.width() - 44 * k, 34 * k), Qt.AlignRight | Qt.AlignTop,
+              f"{d.bin_files} ARQUIVOS\n{txt}", _font(font, 11 * k, 500), color)
+        bx = QRectF(rect.right() - 34 * k, rect.y() + 12 * k, 26 * k, 34 * k)
+        p.setPen(QPen(accent, 2 * k))
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(bx.adjusted(2 * k, 6 * k, -2 * k, 0), 3 * k, 3 * k)
+        p.drawLine(QPointF(bx.left(), bx.top() + 4 * k), QPointF(bx.right(), bx.top() + 4 * k))
+        p.drawLine(QPointF(bx.center().x() - 4 * k, bx.top()), QPointF(bx.center().x() + 4 * k, bx.top()))
+        if hot is not None:
+            hot["recycle"] = QRectF(rect)
+
+
+def widget_rects(cfg: dict, w: float, h: float) -> dict:
+    """Retangulos de cada widget ligado, num monitor w x h."""
+    k0 = w / 1920.0
+    out = {}
+    for kind, it in layout_of(cfg).items():
+        if not it["on"]:
+            continue
+        bw, bh = KINDS[kind][2]
+        k = k0 * it["s"]
+        out[kind] = (QRectF(it["x"] * w - bw * k / 2, it["y"] * h - bh * k / 2, bw * k, bh * k), k)
+    return out
+
+
+def colors_of(cfg: dict) -> tuple:
+    st = STYLES.get(cfg.get("style"), STYLES["minimal"])
+    return (QColor(cfg.get("color") or st[2]), QColor(cfg.get("accent") or st[3]), cfg.get("font") or st[4])
+
+
+# ============================================================ janela na area de trabalho
+class DesktopOverlay(QWidget):
+    """Janela transparente no fundo do monitor; so os widgets recebem clique."""
+
+    def __init__(self, data: WidgetData, screen, cfg_get):
+        super().__init__(None, Qt.FramelessWindowHint | Qt.Tool | Qt.WindowStaysOnBottomHint
+                         | Qt.WindowDoesNotAcceptFocus)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WA_NoSystemBackground)
+        self.data = data
+        self.cfg_get = cfg_get
+        self.hot = {}
+        self.setScreen(screen)
+        self.setGeometry(screen.geometry())
+        data.changed.connect(self.update)
+
+    def relayout(self) -> None:
+        rects = widget_rects(self.cfg_get(), self.width(), self.height())
+        reg = QRegion()
+        for r, _k in rects.values():
+            reg = reg.united(QRegion(r.toAlignedRect().adjusted(-6, -6, 6, 6)))
+        if reg.isEmpty():
+            reg = QRegion(0, 0, 1, 1)
+        self.setMask(reg)
+        self.update()
+
+    def paintEvent(self, _e) -> None:
+        cfg = self.cfg_get()
+        color, accent, font = colors_of(cfg)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.TextAntialiasing)
+        p.setOpacity(max(0.2, cfg.get("opacity", 90) / 100))
+        self.hot = {}
+        for kind, (r, k) in widget_rects(cfg, self.width(), self.height()).items():
+            paint_widget(p, kind, r, self.data, color, accent, font, k, self.hot)
+        p.end()
+
+    def mouseReleaseEvent(self, e) -> None:
+        pos = e.position()
+        for key, r in self.hot.items():
+            if r.contains(pos):
+                if key == "recycle":
+                    if self.data.bin_files and QMessageBox.question(
+                            None, "SouzaPaper", f"Esvaziar a lixeira ({self.data.bin_files} arquivos)?") \
+                            == QMessageBox.Yes:
+                        self.data.empty_recycle()
+                else:
+                    self.data.media_command(key)
+                return
+
+
+# ============================================================ pre-visualizacao
+class WidgetPreview(QWidget):
+    """Monitor com o wallpaper e os widgets; arrastar move, roda do mouse muda o tamanho."""
+
+    moved = Signal(str, float, float, float)  # tipo, x, y, escala
+    picked = Signal(str)
+
+    def __init__(self, data: WidgetData, cfg_get, parent=None):
+        super().__init__(parent)
+        self.data = data
+        self.cfg_get = cfg_get
+        self.pix = None
+        self.aspect = 16 / 9
+        self.sel = ""
+        self.drag = None
+        self.setMinimumHeight(300)
+        self.setMouseTracking(True)
+        data.changed.connect(self.update)
+
+    def set_monitor(self, pix: QPixmap | None, w: int, h: int) -> None:
+        self.pix = pix
+        self.aspect = w / max(1, h)
+        self.update()
+
+    def screen_rect(self) -> QRectF:
+        r = QRectF(self.rect()).adjusted(14, 14, -14, -14)
+        w = min(r.width(), r.height() * self.aspect)
+        h = w / self.aspect
+        return QRectF(r.center().x() - w / 2, r.center().y() - h / 2, w, h)
+
+    def _rects(self) -> dict:
+        s = self.screen_rect()
+        out = {}
+        for kind, (r, k) in widget_rects(self.cfg_get(), s.width(), s.height()).items():
+            out[kind] = (r.translated(s.topLeft()), k)
+        return out
+
+    def paintEvent(self, _e) -> None:
+        cfg = self.cfg_get()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        s = self.screen_rect()
+        frame = s.adjusted(-9, -9, 9, 9)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#2A3050"))
+        p.drawRoundedRect(frame, 16, 16)
+        clip = QPainterPath()
+        clip.addRoundedRect(s, 9, 9)
+        p.save()
+        p.setClipPath(clip)
+        if self.pix and not self.pix.isNull():
+            sz = self.pix.size().scaled(s.size().toSize(), Qt.KeepAspectRatioByExpanding)
+            p.drawPixmap(QRectF(s.center().x() - sz.width() / 2, s.center().y() - sz.height() / 2,
+                                sz.width(), sz.height()), self.pix, QRectF(self.pix.rect()))
+        else:
+            g = QLinearGradient(s.topLeft(), s.bottomRight())
+            g.setColorAt(0, QColor("#3A2A5A"))
+            g.setColorAt(1, QColor("#F2A24A"))
+            p.fillRect(s, g)
+        color, accent, font = colors_of(cfg)
+        p.setOpacity(max(0.2, cfg.get("opacity", 90) / 100))
+        rects = self._rects()
+        for kind, (r, k) in rects.items():
+            paint_widget(p, kind, r, self.data, color, accent, font, k)
+        p.setOpacity(1)
+        for kind, (r, k) in rects.items():
+            if kind == self.sel:
+                p.setPen(QPen(QColor(v3.ACCENT), 1.6, Qt.DashLine))
+                p.setBrush(QColor(v3.ACCENT.red(), v3.ACCENT.green(), v3.ACCENT.blue(), 25))
+                p.drawRoundedRect(r.adjusted(-5, -5, 5, 5), 8, 8)
+        p.restore()
+        hint = "Arraste para mover · roda do mouse muda o tamanho"
+        p.setFont(_font("bold", 11, 700))
+        fm = QFontMetricsF(p.font())
+        hw = fm.horizontalAdvance(hint) + 22
+        hb = QRectF(s.right() - hw - 10, s.bottom() - 34, hw, 26)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(0, 0, 0, 150))
+        p.drawRoundedRect(hb, 13, 13)
+        p.setPen(QColor("#FFFFFF"))
+        p.drawText(hb, Qt.AlignCenter, hint)
+        p.end()
+
+    def _hit(self, pos: QPointF) -> str:
+        for kind, (r, _k) in sorted(self._rects().items(), key=lambda t: t[1][0].width() * t[1][0].height()):
+            if r.adjusted(-6, -6, 6, 6).contains(pos):
+                return kind
+        return ""
+
+    def mousePressEvent(self, e) -> None:
+        kind = self._hit(e.position())
+        self.sel = kind
+        if kind:
+            it = layout_of(self.cfg_get())[kind]
+            self.drag = (kind, e.position(), it["x"], it["y"], it["s"])
+            self.picked.emit(kind)
+        self.update()
+
+    def mouseMoveEvent(self, e) -> None:
+        if self.drag and e.buttons() & Qt.LeftButton:
+            kind, start, x0, y0, s0 = self.drag
+            s = self.screen_rect()
+            d = e.position() - start
+            x = min(0.98, max(0.02, x0 + d.x() / s.width()))
+            y = min(0.98, max(0.02, y0 + d.y() / s.height()))
+            self.moved.emit(kind, x, y, s0)
+        else:
+            self.setCursor(Qt.SizeAllCursor if self._hit(e.position()) else Qt.ArrowCursor)
+
+    def mouseReleaseEvent(self, _e) -> None:
+        if self.drag:
+            kind, *_r = self.drag
+            it = layout_of(self.cfg_get())[kind]
+            self.moved.emit(kind, it["x"], it["y"], it["s"])
+        self.drag = None
+
+    def wheelEvent(self, e) -> None:
+        kind = self._hit(e.position()) or self.sel
+        if not kind:
+            return
+        it = layout_of(self.cfg_get())[kind]
+        s = min(2.5, max(0.35, it["s"] * (1.08 if e.angleDelta().y() > 0 else 1 / 1.08)))
+        self.sel = kind
+        self.moved.emit(kind, it["x"], it["y"], s)
+
+
+# ============================================================ aba
+class PersonalizePage(QWidget):
+    def __init__(self, main) -> None:
+        super().__init__(objectName="page")
+        self.main = main
+        cfg = main.config.data.setdefault("widgets", default_config())
+        for key, val in default_config().items():
+            cfg.setdefault(key, val)
+        self.data = WidgetData(self)
+        self.overlays = []
+        self._save_timer = QTimer(self, singleShot=True, interval=500)
+        self._save_timer.timeout.connect(self.main.config.save)
+
+        root = QHBoxLayout(self)
+        root.setContentsMargins(24, 20, 24, 16)
+        root.setSpacing(16)
+
+        # ---------- estilos ----------
+        left = QFrame(objectName="card")
+        left.setFixedWidth(250)
+        lv = QVBoxLayout(left)
+        lv.setContentsMargins(16, 18, 16, 16)
+        lv.setSpacing(10)
+        t = QLabel("Estilos")
+        t.setStyleSheet("font-size: 20px; font-weight: 800; background: transparent;")
+        lv.addWidget(t)
+        self.style_btns = {}
+        grp = QButtonGroup(self)
+        for key, st in STYLES.items():
+            b = StyleCard(key, st[0], st[1], self.data)
+            b.setChecked(cfg["style"] == key)
+            b.clicked.connect(lambda _c=False, k=key: self._set_style(k))
+            grp.addButton(b)
+            lv.addWidget(b)
+            self.style_btns[key] = b
+        lv.addStretch(1)
+        root.addWidget(left)
+
+        # ---------- previa ----------
+        mid = QFrame(objectName="card")
+        mv = QVBoxLayout(mid)
+        mv.setContentsMargins(18, 18, 18, 16)
+        mv.setSpacing(12)
+        top = QHBoxLayout()
+        t = QLabel("Pré-visualização")
+        t.setStyleSheet("font-size: 20px; font-weight: 800; background: transparent;")
+        top.addWidget(t)
+        top.addStretch(1)
+        self.mon_row = QHBoxLayout()
+        self.mon_row.setSpacing(6)
+        top.addLayout(self.mon_row)
+        mv.addLayout(top)
+        self.preview = WidgetPreview(self.data, lambda: self.cfg)
+        self.preview.moved.connect(self._moved)
+        mv.addWidget(self.preview, 1)
+        opts = QHBoxLayout()
+        opts.setSpacing(6)
+        self.font_btns = []
+        fgrp = QButtonGroup(self)
+        for key, label in (("thin", "Fonte fina"), ("bold", "Fonte forte")):
+            b = self._chip(label)
+            b.clicked.connect(lambda _c=False, k=key: self._set("font", k))
+            fgrp.addButton(b)
+            opts.addWidget(b)
+            self.font_btns.append((key, b))
+        opts.addSpacing(10)
+        self.color_btns = []
+        cgrp = QButtonGroup(self)
+        for c in ("", "#FFFFFF", "#15101A", "#FF9A3D", "#7CF7FF", "#FF8FB8", "#FFD23D"):
+            b = ColorDot(c)
+            b.clicked.connect(lambda _c=False, col=c: self._set_color(col))
+            cgrp.addButton(b)
+            opts.addWidget(b)
+            self.color_btns.append((c, b))
+        opts.addStretch(1)
+        lbl = QLabel("Transparência")
+        lbl.setStyleSheet("background: transparent; font-size: 12px;")
+        opts.addWidget(lbl)
+        self.opacity = QSlider(Qt.Horizontal, minimum=20, maximum=100, value=int(cfg["opacity"]))
+        self.opacity.setFixedWidth(130)
+        self.opacity.valueChanged.connect(lambda v: self._set("opacity", v))
+        opts.addWidget(self.opacity)
+        mv.addLayout(opts)
+        root.addWidget(mid, 1)
+
+        # ---------- lista de widgets ----------
+        right = QFrame(objectName="card")
+        right.setFixedWidth(330)
+        rv = QVBoxLayout(right)
+        rv.setContentsMargins(22, 20, 22, 18)
+        rv.setSpacing(0)
+        t = QLabel("Widgets")
+        t.setStyleSheet("font-size: 20px; font-weight: 800; background: transparent;")
+        rv.addWidget(t)
+        sub = QLabel("Liga ou desliga cada um", objectName="muted")
+        sub.setStyleSheet("font-size: 12px; background: transparent;")
+        rv.addWidget(sub)
+        rv.addSpacing(6)
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.NoFrame)
+        area.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
+        box = QWidget()
+        bv = QVBoxLayout(box)
+        bv.setContentsMargins(0, 0, 4, 0)
+        bv.setSpacing(0)
+        self.toggles = {}
+        for kind, (name, desc, _sz) in KINDS.items():
+            row = QWidget(objectName="wrow")
+            row.setStyleSheet("QWidget#wrow { background: transparent; border-bottom: 1px solid rgba(255,255,255,0.07); }")
+            h = QHBoxLayout(row)
+            h.setContentsMargins(0, 10, 0, 10)
+            tv = QVBoxLayout()
+            tv.setSpacing(1)
+            a = QLabel(name)
+            a.setStyleSheet("font-size: 14px; font-weight: 600; background: transparent; border: none;")
+            b = QLabel(desc, objectName="muted", wordWrap=True)
+            b.setStyleSheet("font-size: 11px; background: transparent; border: none;")
+            tv.addWidget(a)
+            tv.addWidget(b)
+            h.addLayout(tv, 1)
+            tg = v3.Toggle(False)
+            tg.toggled.connect(lambda c, k=kind: self._set_item(k, on=c))
+            h.addWidget(tg)
+            bv.addWidget(row)
+            self.toggles[kind] = tg
+        city_row = QWidget(objectName="wrow")
+        city_row.setStyleSheet("QWidget#wrow { background: transparent; }")
+        ch = QVBoxLayout(city_row)
+        ch.setContentsMargins(0, 12, 0, 6)
+        cl = QLabel("Cidade do clima")
+        cl.setStyleSheet("font-size: 14px; font-weight: 600; background: transparent;")
+        ch.addWidget(cl)
+        self.city = QLineEdit(cfg["city"], placeholderText="Ex.: São Paulo")
+        self.city.setFixedHeight(40)
+        self.city.editingFinished.connect(self._city_done)
+        ch.addWidget(self.city)
+        bv.addWidget(city_row)
+        bv.addStretch(1)
+        area.setWidget(box)
+        rv.addWidget(area, 1)
+        en = QHBoxLayout()
+        en.setContentsMargins(0, 10, 0, 0)
+        el = QLabel("Mostrar na área de trabalho")
+        el.setStyleSheet("font-size: 14px; font-weight: 700; background: transparent;")
+        en.addWidget(el, 1)
+        self.enabled = v3.Toggle(bool(cfg["enabled"]))
+        self.enabled.toggled.connect(self._set_enabled)
+        en.addWidget(self.enabled)
+        rv.addLayout(en)
+        self.status = QLabel("", objectName="muted", wordWrap=True)
+        self.status.setStyleSheet("font-size: 11px; background: transparent;")
+        rv.addWidget(self.status)
+        root.addWidget(right)
+
+        self._sync_controls()
+        QTimer.singleShot(300, self._boot)
+
+    # ---------- helpers ----------
+    @property
+    def cfg(self) -> dict:
+        return self.main.config.data["widgets"]
+
+    @staticmethod
+    def _chip(label: str) -> QPushButton:
+        b = QPushButton(label, checkable=True)
+        b.setCursor(Qt.PointingHandCursor)
+        b.setFixedHeight(34)
+        b.setStyleSheet("QPushButton { border-radius: 17px; padding: 0 14px; font-size: 12px; }"
+                        "QPushButton:checked { background: #EEF1F8; color: #0E1120; }")
+        return b
+
+    def _save(self) -> None:
+        self._save_timer.start()
+
+    def _sync_controls(self) -> None:
+        lay = layout_of(self.cfg)
+        for kind, tg in self.toggles.items():
+            tg.blockSignals(True)
+            tg.setChecked(lay[kind]["on"])
+            tg._set_x(tg._travel if lay[kind]["on"] else 0)
+            tg.blockSignals(False)
+        color, _accent, font = colors_of(self.cfg)
+        for key, b in self.font_btns:
+            b.setChecked(key == font)
+        for c, b in self.color_btns:
+            b.setChecked(c == self.cfg.get("color", ""))
+        self._refresh_all()
+
+    def _refresh_all(self) -> None:
+        need_viz = layout_of(self.cfg)["viz"]["on"]
+        if self.cfg["enabled"] or self.isVisible():
+            self.data.start(self.cfg["city"], need_viz)
+        for o in self.overlays:
+            o.relayout()
+        self.preview.update()
+
+    # ---------- mudancas ----------
+    def _set(self, key: str, val) -> None:
+        self.cfg[key] = val
+        self._save()
+        self._refresh_all()
+
+    def _set_color(self, col: str) -> None:
+        self.cfg["color"] = col
+        self.cfg["accent"] = col if col else ""
+        self._save()
+        self._refresh_all()
+
+    def _set_style(self, key: str) -> None:
+        self.cfg["style"] = key
+        self.cfg["color"] = ""
+        self.cfg["accent"] = ""
+        self.cfg["font"] = ""
+        self._save()
+        self._sync_controls()
+
+    def _set_item(self, kind: str, **kw) -> None:
+        items = self.cfg.setdefault("items", {}).setdefault(self.cfg["style"], {})
+        items.setdefault(kind, {}).update(kw)
+        self._save()
+        self._refresh_all()
+
+    def _moved(self, kind: str, x: float, y: float, s: float) -> None:
+        self._set_item(kind, x=round(x, 4), y=round(y, 4), s=round(s, 3))
+
+    def _city_done(self) -> None:
+        c = self.city.text().strip()
+        if c and c != self.cfg["city"]:
+            self._set("city", c)
+
+    def _set_enabled(self, on: bool) -> None:
+        self.cfg["enabled"] = on
+        self._save()
+        self.apply_overlays()
+
+    # ---------- monitores ----------
+    def _screens(self) -> list:
+        return QGuiApplication.screens()
+
+    def _screen_for(self, device: str):
+        scr = self._screens()
+        for s in scr:
+            if s.name() and device and (s.name() in device or device in s.name()):
+                return s
+        mons = self.main.ordered_monitors() if hasattr(self.main, "ordered_monitors") else []
+        for i, m in enumerate(mons):
+            if m["device"] == device and i < len(scr):
+                return scr[i]
+        return QGuiApplication.primaryScreen()
+
+    def refresh_monitors(self) -> None:
+        while self.mon_row.count():
+            w = self.mon_row.takeAt(0).widget()
+            if w:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
+        mons = self.main.ordered_monitors() if hasattr(self.main, "ordered_monitors") else []
+        if not self.cfg.get("monitor") and mons:
+            prim = next((m for m in mons if m.get("primary")), mons[0])
+            self.cfg["monitor"] = prim["device"]
+        grp = QButtonGroup(self.mon_row)
+        for i, m in enumerate(mons):
+            b = self._chip(f"Monitor {i + 1}")
+            b.setChecked(m["device"] == self.cfg.get("monitor"))
+            b.clicked.connect(lambda _c=False, d=m["device"]: (self._set("monitor", d), self.refresh_monitors(),
+                                                               self.apply_overlays()))
+            grp.addButton(b)
+            self.mon_row.addWidget(b)
+        m = next((m for m in mons if m["device"] == self.cfg.get("monitor")), None)
+        pix = None
+        if m and hasattr(self.main, "wallpaper_thumb"):
+            pix = self.main.wallpaper_thumb(m["device"])
+        w, h = (m["w"], m["h"]) if m else (1920, 1080)
+        self.preview.set_monitor(pix, w, h)
+
+    def apply_overlays(self) -> None:
+        for o in self.overlays:
+            o.hide()
+            o.deleteLater()
+        self.overlays = []
+        if self.cfg["enabled"]:
+            scr = self._screen_for(self.cfg.get("monitor", ""))
+            o = DesktopOverlay(self.data, scr, lambda: self.cfg)
+            o.show()
+            o.relayout()
+            self.overlays.append(o)
+            self.status.setText("Widgets na área de trabalho. Clique nos botões da música para controlar.")
+        else:
+            self.status.setText("")
+        self._refresh_all()
+        if not self.cfg["enabled"] and not self.isVisible():
+            self.data.stop()
+
+    def _boot(self) -> None:
+        self.refresh_monitors()
+        if self.cfg["enabled"]:
+            self.apply_overlays()
+
+    def showEvent(self, e) -> None:
+        super().showEvent(e)
+        self.refresh_monitors()
+        self.data.start(self.cfg["city"], layout_of(self.cfg)["viz"]["on"])
+
+    def hideEvent(self, e) -> None:
+        super().hideEvent(e)
+        if not self.cfg["enabled"]:
+            self.data.stop()
+
+    def shutdown(self) -> None:
+        self.data.stop()
+        for o in self.overlays:
+            o.close()
+
+
+class StyleCard(QPushButton):
+    """Cartao do estilo com uma miniatura desenhada pelos proprios widgets."""
+
+    def __init__(self, key: str, title: str, desc: str, data: WidgetData):
+        super().__init__()
+        self.key, self.title, self.desc, self.data = key, title, desc, data
+        self.setCheckable(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFixedHeight(128)
+        self.setStyleSheet("QPushButton { background: transparent; border: none; }")
+
+    def paintEvent(self, _e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(2, 2, -2, -2)
+        p.setPen(QPen(QColor(v3.ACCENT), 2) if self.isChecked() else Qt.NoPen)
+        p.setBrush(QColor(v3.SURFACE_HI))
+        p.drawRoundedRect(r, 16, 16)
+        th = QRectF(r.x() + 8, r.y() + 8, r.width() - 16, 70)
+        clip = QPainterPath()
+        clip.addRoundedRect(th, 11, 11)
+        p.save()
+        p.setClipPath(clip)
+        g = QLinearGradient(th.topLeft(), th.bottomRight())
+        st = STYLES[self.key]
+        dark = QColor(st[2]).lightness() < 100
+        g.setColorAt(0, QColor("#F6B26B") if dark else QColor("#2A3050"))
+        g.setColorAt(1, QColor("#F9E27A") if dark else QColor("#0E1120"))
+        p.fillRect(th, g)
+        cfg = {"style": self.key, "items": {}}
+        color, accent, font = colors_of(cfg)
+        p.translate(th.topLeft())
+        for kind, (wr, k) in widget_rects(cfg, th.width(), th.height()).items():
+            paint_widget(p, kind, wr, self.data, color, accent, font, k)
+        p.restore()
+        p.setPen(QColor(v3.TEXT) if hasattr(v3, "TEXT") else QColor("#EEF1F8"))
+        p.setFont(_font("bold", 14, 800))
+        p.drawText(QRectF(r.x() + 12, th.bottom() + 6, r.width() - 20, 20), Qt.AlignLeft | Qt.AlignVCenter, self.title)
+        p.setPen(QColor(v3.MUTED))
+        p.setFont(_font("bold", 11, 600))
+        p.drawText(QRectF(r.x() + 12, th.bottom() + 24, r.width() - 20, 18), Qt.AlignLeft | Qt.AlignVCenter, self.desc)
+        p.end()
+
+
+class ColorDot(QPushButton):
+    """Bolinha de cor do widget ('' = cor do estilo)."""
+
+    def __init__(self, color: str):
+        super().__init__()
+        self.color = color
+        self.setCheckable(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFixedSize(QSize(30, 30))
+        self.setToolTip("Cor do estilo" if not color else color)
+        self.setStyleSheet("QPushButton { background: transparent; border: none; padding: 0; }")
+
+    def paintEvent(self, _e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        c = QPointF(15, 15)
+        if self.isChecked():
+            p.setPen(QPen(QColor("#FFFFFF"), 2))
+            p.setBrush(Qt.NoBrush)
+            p.drawEllipse(c, 13, 13)
+        p.setPen(Qt.NoPen)
+        if self.color:
+            p.setBrush(QColor(self.color))
+            p.drawEllipse(c, 9, 9)
+        else:
+            g = QLinearGradient(6, 6, 24, 24)
+            g.setColorAt(0, QColor("#FF9A3D"))
+            g.setColorAt(1, QColor("#7CF7FF"))
+            p.setBrush(g)
+            p.drawEllipse(c, 9, 9)
+        p.end()
+
+
+__all__ = ["PersonalizePage", "QRect"]

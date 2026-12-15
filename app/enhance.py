@@ -317,9 +317,7 @@ class EnhancePage(QWidget):
 
     @staticmethod
     def _nice_name(path: Path, width: int) -> str:
-        stem = re.sub(r"_hd\d*$", "", path.stem)
-        name = v3.readable_title(stem.replace("_", " ").replace("-", " "))
-        return name or f"Wallpaper {v3.quality_label(width) or ''}".strip()
+        return f"Wallpaper {v3.quality_label(width) or ''}".strip()  # nomes ficam ocultos
 
     def refresh_library(self) -> None:
         paths = [p for p in self.main.config.data["library"]
@@ -340,8 +338,7 @@ class EnhancePage(QWidget):
                 pm = QPixmap.fromImage(img)
                 x, y = max(0, (pm.width() - 264) // 2), max(0, (pm.height() - 152) // 2)
                 it.setIcon(QIcon(pm.copy(x, y, 264, 152)))
-            nm = self._nice_name(Path(pth), full.width() if full.isValid() else 0)
-            it.setToolTip(f"{nm} · {full.width()}×{full.height()}" if full.isValid() else nm)
+            it.setToolTip(f"{full.width()}×{full.height()}" if full.isValid() else "")
             it.setData(Qt.UserRole, pth)
             self.strip.addItem(it)
             if self.source and Path(pth) == self.source:

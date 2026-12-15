@@ -22,10 +22,11 @@ jobs:
           {
             set -ex
             python -m pip install --upgrade pip pyinstaller PySide6 cryptography
+            python -m pip install psutil numpy PyAudioWPatch winrt-runtime winrt-Windows.Media.Control winrt-Windows.Foundation || echo "widgets: dependencias opcionais falharam"
             cd app
             pyinstaller --noconfirm --clean --windowed --name SouzaPaper --icon icon.ico \
               --add-data "assets;assets" --add-data "icon.ico;." \
-              --hidden-import gallery_admin --hidden-import monitor_setup --hidden-import license --hidden-import home_ui --hidden-import ui_v3 --hidden-import splash --hidden-import enhance --hidden-import scenes \
+              --hidden-import gallery_admin --hidden-import monitor_setup --hidden-import license --hidden-import home_ui --hidden-import ui_v3 --hidden-import splash --hidden-import enhance --hidden-import scenes --hidden-import widgets --hidden-import psutil --hidden-import pyaudiowpatch --collect-submodules winrt \
               livepaper.py
             ls dist/SouzaPaper
             MK="/c/Program Files (x86)/NSIS/makensis.exe"

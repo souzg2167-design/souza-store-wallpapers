@@ -42,6 +42,7 @@ from license import LicenseError, LicenseInfo, Licensing
 from gallery_admin import AdminStore, GalleryPublisher
 import ui_v3 as v3
 from enhance import EnhancePage
+from widgets import PersonalizePage
 from scenes import PANEL_ALPHA, SCENES, SceneBackdrop
 from monitor_setup import PORTRAIT, IdentifyOverlay, SetupDialog, normalize_layout
 
@@ -61,7 +62,7 @@ def load_web() -> bool:
     return QWebEngineView is not None
 
 APP_NAME = "SouzaPaper"
-APP_VERSION = "4.3.1"
+APP_VERSION = "4.4.0"
 SERVER_NAME = "SouzaPaper-singleton"
 APP_DIR = Path(os.environ.get("APPDATA", Path.home())) / APP_NAME
 THUMB_DIR = APP_DIR / "thumbs"
@@ -1787,7 +1788,7 @@ class TileDelegate(QStyledItemDelegate):
         p.setFont(f)
         fm = QFontMetrics(f)
         # etiqueta de baixo: nome legivel ou qualidade
-        label = v3.readable_title(w.get("title", "")) or v3.quality_label(w.get("width"))
+        label = ""  # nomes ficam ocultos: so a imagem
         if label:
             label = fm.elidedText(label, Qt.ElideRight, int(t.width() - 70))
             lw = fm.horizontalAdvance(label) + 20
@@ -2371,8 +2372,7 @@ class GalleryPage(QWidget):
     def _mark(self, wid: str) -> None:
         item = self.items.get(wid)
         if item:
-            title = self.entries[wid].get("title", wid)
-            item.setText(title)
+            item.setText("")
 
     def eventFilter(self, obj, ev) -> bool:
         if ev.type() == QEvent.Resize and obj is self.grid.viewport():
@@ -2548,7 +2548,7 @@ class GalleryPage(QWidget):
         else:
             portrait = False
         self.preview.set_image(QPixmap(str(tf)) if tf.exists() else item.icon().pixmap(256, 160), portrait)
-        name = v3.readable_title(w.get("title", ""))
+        name = ""  # nomes ficam ocultos
         q = v3.quality_label(w.get("width"))
         tipo = {"video": "Vídeo animado", "gif": "GIF animado", "image": "Imagem"}.get(w.get("kind"), "Wallpaper")
         self.d_name.setText(name or f"Wallpaper {q}".strip())
@@ -2698,7 +2698,8 @@ class MainWindow(QMainWindow):
         h.setSpacing(0)
         self.sidebar = v3.PillNav(QPixmap(str(ASSETS / "logo.png")),
                                   [("home", "Início"), ("explore", "Explorar"),
-                                   ("download", "Downloads"), ("sparkle", "Melhorar"), ("monitor", "Monitores"),
+                                   ("download", "Downloads"), ("sparkle", "Melhorar"), ("grid", "Personalizar"),
+                                   ("monitor", "Monitores"),
                                    ("gear", "Ajustes")], lambda: self.go(0))
         self.sidebar.navigate.connect(lambda i: self.pages.setCurrentIndex(i))
         h.addWidget(self.sidebar)
@@ -2710,8 +2711,10 @@ class MainWindow(QMainWindow):
         self.pages.addWidget(self._build_library())      # 2 (biblioteca + favoritos)
         self.enhance = EnhancePage(self, APP_DIR, ENHANCED_DIR)
         self.pages.addWidget(self.enhance)               # 3
-        self.pages.addWidget(self._build_monitors())     # 4
-        self.pages.addWidget(self._build_settings())     # 5
+        self.personalize = PersonalizePage(self)
+        self.pages.addWidget(self.personalize)           # 4 (widgets na area de trabalho)
+        self.pages.addWidget(self._build_monitors())     # 5
+        self.pages.addWidget(self._build_settings())     # 6
         h.addWidget(self.pages, 1)
         # na tela inicial o menu some: so o botao Comecar entra no app
         self.pages.currentChanged.connect(lambda i: self.sidebar.setVisible(i != 0))
@@ -2810,7 +2813,7 @@ class MainWindow(QMainWindow):
         fav.clicked.connect(self.open_favorites)
         top.addWidget(fav)
         cfg = v3.IconButton("gear", "Configurações")
-        cfg.clicked.connect(lambda: self.go(5))
+        cfg.clicked.connect(lambda: self.go(6))
         top.addWidget(cfg)
         v.addLayout(top)
 
@@ -2881,7 +2884,7 @@ class MainWindow(QMainWindow):
                 continue
             tf = self.gallery._thumb_file(wid)
             badge = "4K" if int(w.get("width") or 0) >= 3800 else {"video": "VÍDEO", "gif": "GIF"}.get(w.get("kind"), "")
-            c = v3.WallCard(f"g:{wid}", w.get("title", wid), tf if tf.exists() else None, badge,
+            c = v3.WallCard(f"g:{wid}", "", tf if tf.exists() else None, badge,
                             f"g:{wid}" in favs)
             c.activated.connect(self.apply_featured)
             c.favorite.connect(self.toggle_favorite)
@@ -2894,7 +2897,7 @@ class MainWindow(QMainWindow):
         for path in paths:
             tp = thumb_path(path)
             badge = {"video": "VÍDEO", "gif": "GIF", "html": "WEB"}.get(kind_of(path) or "", "")
-            c = v3.WallCard(path, Path(path).stem.replace("_", " ").replace("-", " ")[:40],
+            c = v3.WallCard(path, "",
                             tp if tp.exists() else None, badge, path in favs)
             c.activated.connect(self.apply_featured)
             c.favorite.connect(self.toggle_favorite)
@@ -3003,10 +3006,21 @@ class MainWindow(QMainWindow):
         card.setStyleSheet("QFrame#detailpanel { background: %s; border-radius: 16px;"
                            " border: 1px solid rgba(255,255,255,0.05); }"
                            "QFrame#detailpanel QLabel { background: transparent; border: none; }" % P["bg"])
-        cv = QVBoxLayout(card)
+        outer = QVBoxLayout(card)
+        outer.setContentsMargins(0, 0, 0, 0)
+        dscroll = QScrollArea()  # janela baixa: o painel rola em vez de sobrepor textos
+        dscroll.setWidgetResizable(True)
+        dscroll.setFrameShape(QFrame.NoFrame)
+        dscroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        dscroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
+        inner = QWidget()
+        dscroll.setWidget(inner)
+        outer.addWidget(dscroll)
+        cv = QVBoxLayout(inner)
         cv.setContentsMargins(16, 16, 16, 14)
         cv.setSpacing(8)
         self.preview = v3.RoundedPreview(186)
+        self.preview.setFixedHeight(186)  # nao deixa o texto subir por cima da foto
         self.d_name = QLabel("Nenhum selecionado")
         self.d_name.setWordWrap(True)
         self.d_name.setStyleSheet("color: %s; font-size: 20px; font-weight: 700;" % P["text"])
@@ -3095,9 +3109,9 @@ class MainWindow(QMainWindow):
     def _add_item(self, path: str) -> None:
         if path in self.items:
             return
-        item = QListWidgetItem(QIcon(placeholder_pixmap("...")), Path(path).stem)
+        item = QListWidgetItem(QIcon(placeholder_pixmap("...")), "")
         item.setData(Qt.UserRole, path)
-        item.setToolTip(path)
+        item.setToolTip("")
         self.grid.addItem(item)
         self.items[path] = item
         self.thumbs.request(path)
@@ -3179,14 +3193,15 @@ class MainWindow(QMainWindow):
             return
         path = item.data(Qt.UserRole)
         self.preview.setPixmap(self.icon_pixmap(path).scaled(300, 169, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-        self.d_name.setText(Path(path).name)
+        tipo = {"video": "Vídeo animado", "gif": "GIF animado", "html": "Wallpaper web"}.get(kind_of(path) or "", "Imagem")
+        self.d_name.setText(tipo)
         try:
             size = f"{os.path.getsize(path) / 1048576:.1f} MB"
         except OSError:
             size = "arquivo ausente"
         using = [self.monitor_label(i, m) for i, m in enumerate(self.manager.monitors)
                  if self.config.data["assignments"].get(m["device"]) == path]
-        self.d_info.setText(f"Tipo: {kind_of(path)}  •  {size}\n{path}"
+        self.d_info.setText(f"{size}"
                             + (f"\n\nEm uso: {', '.join(using)}" if using else ""))
 
     # ---- posicao do wallpaper no(s) monitor(es) do "Aplicar em" ----
@@ -3294,6 +3309,17 @@ class MainWindow(QMainWindow):
         self.mon_selected = None
         return page
 
+    def wallpaper_thumb(self, device: str):
+        """Miniatura do wallpaper aplicado no monitor (para a previa dos widgets)."""
+        path = self.config.data["assignments"].get(device)
+        if not path:
+            return None
+        tp = thumb_path(path)
+        if tp.exists():
+            return QPixmap(str(tp))
+        pm = QPixmap(path)
+        return None if pm.isNull() else pm
+
     def ordered_monitors(self) -> list:
         order = self.config.data["monitor_order"]
         rank = {d: i for i, d in enumerate(order)}
@@ -3355,7 +3381,7 @@ class MainWindow(QMainWindow):
             return
         path = self.config.data["assignments"].get(m["device"])
         self.mon_info.setText(self.monitor_label(0, m))
-        self.mon_file.setText(Path(path).name if path else "Wallpaper padrão do Windows")
+        self.mon_file.setText("Wallpaper do SouzaPaper" if path else "Wallpaper padrão do Windows")
         self.mon_remove.setEnabled(bool(path))
 
     def change_selected_monitor(self) -> None:
@@ -3857,6 +3883,7 @@ class MainWindow(QMainWindow):
     def quit_app(self) -> None:
         self.quitting = True
         self.gallery.shutdown()
+        self.personalize.shutdown()
         self.manager.shutdown()
         self.tray.hide()
         QApplication.quit()
