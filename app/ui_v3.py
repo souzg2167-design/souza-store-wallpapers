@@ -10,7 +10,7 @@ from PySide6.QtCore import (QEasingCurve, QPointF, QRectF, QSize, Qt, QTimer,
                             QVariantAnimation, Signal)
 from PySide6.QtGui import (QColor, QFont, QLinearGradient, QPainter, QPainterPath,
                            QPen, QPixmap)
-from PySide6.QtWidgets import (QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout,
+from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout,
                                QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
 ACCENT = QColor("#E5484D")
@@ -20,6 +20,147 @@ SURFACE_HI = QColor("#1B1B21")
 LINE = QColor(255, 255, 255, 18)
 TEXT = QColor("#EDEDF0")
 MUTED = QColor("#8B8D98")
+
+# ======================= tokens de movimento =======================
+# Equivalente as variaveis CSS: todo valor de animacao do app vem daqui.
+MOTION = {
+    "ease": (0.22, 1.0, 0.36, 1.0),   # cubic-bezier(0.22, 1, 0.36, 1)
+    "hover_ms": 150,                  # hover: escurece 2%
+    "hover_darken": 0.02,
+    "press_ms": 150,                  # pressionar: scale 0.97
+    "press_scale": 0.97,
+    "focus_ring": 2.0,                # anel de foco de 2px
+    "link_ms": 250,                   # sublinhado que desliza
+    "swap_ms": 150,                   # troca de rotulo com blur de 2px
+    "swap_blur": 2.0,
+}
+
+
+def reduced_motion() -> bool:
+    """prefers-reduced-motion do Windows: 'Mostrar animacoes no Windows' desligado."""
+    try:
+        import ctypes
+        val = ctypes.c_int(1)
+        ctypes.windll.user32.SystemParametersInfoW(0x1042, 0, ctypes.byref(val), 0)  # SPI_GETCLIENTAREAANIMATION
+        return not bool(val.value)
+    except (AttributeError, OSError):
+        return False
+
+
+REDUCED = reduced_motion()
+
+
+def ease_curve() -> QEasingCurve:
+    x1, y1, x2, y2 = MOTION["ease"]
+    c = QEasingCurve(QEasingCurve.BezierSpline)
+    c.addCubicBezierSegment(QPointF(x1, y1), QPointF(x2, y2), QPointF(1, 1))
+    return c
+
+
+def dur(key: str) -> int:
+    return 0 if REDUCED else MOTION[key]
+
+
+class Tween:
+    """Anima um numero 0..1 com a curva padrao; com movimento reduzido, pula direto ao valor final."""
+
+    def __init__(self, owner: QWidget, ms_key: str):
+        self.v = 0.0
+        self.owner = owner
+        self.anim = QVariantAnimation(owner, easingCurve=ease_curve())
+        self.anim.setDuration(max(1, dur(ms_key)))
+        self.anim.valueChanged.connect(self._set)
+        self.ms_key = ms_key
+
+    def _set(self, x) -> None:
+        self.v = float(x)
+        self.owner.update()
+
+    def to(self, target: float) -> None:
+        if REDUCED:
+            self.anim.stop()
+            self._set(target)
+            return
+        self.anim.stop()
+        self.anim.setStartValue(self.v)
+        self.anim.setEndValue(target)
+        self.anim.start()
+
+
+class Interactive:
+    """Comportamento comum de botoes: hover (escurece 2%), press (scale 0.97), foco (anel 2px)."""
+
+    def _init_interactive(self) -> None:
+        self.hov = Tween(self, "hover_ms")
+        self.prs = Tween(self, "press_ms")
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.pressed.connect(lambda: self.prs.to(1.0))
+        self.released.connect(lambda: self.prs.to(0.0))
+
+    @property
+    def hv(self) -> float:
+        return self.hov.v
+
+    def enterEvent(self, e) -> None:
+        self.hov.to(1.0)
+        super().enterEvent(e)
+
+    def leaveEvent(self, e) -> None:
+        self.hov.to(0.0)
+        self.prs.to(0.0)
+        super().leaveEvent(e)
+
+    def focusInEvent(self, e) -> None:
+        self._kbd_focus = e.reason() in (Qt.TabFocusReason, Qt.BacktabFocusReason, Qt.ShortcutFocusReason)
+        super().focusInEvent(e)
+        self.update()
+
+    def focusOutEvent(self, e) -> None:
+        self._kbd_focus = False
+        super().focusOutEvent(e)
+        self.update()
+
+    def begin_paint(self, p: QPainter) -> None:
+        """Aplica o scale do 'pressionar' em volta do centro (so transform)."""
+        k = 1 - (1 - MOTION["press_scale"]) * self.prs.v
+        if k != 1:
+            c = QRectF(self.rect()).center()
+            p.translate(c)
+            p.scale(k, k)
+            p.translate(-c)
+
+    def darken(self, c: QColor) -> QColor:
+        """Hover: 2% mais escuro, proporcional ao progresso da animacao."""
+        f = 1 - MOTION["hover_darken"] * self.hov.v
+        out = QColor(c)
+        out.setRgbF(c.redF() * f, c.greenF() * f, c.blueF() * f, c.alphaF())
+        return out
+
+    def focus_ring(self, p: QPainter, r: QRectF, radius: float) -> None:
+        if self.hasFocus() and getattr(self, "_kbd_focus", False):
+            w = MOTION["focus_ring"]
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(ACCENT, w))
+            p.drawRoundedRect(r.adjusted(-w - 1, -w - 1, w + 1, w + 1), radius + w, radius + w)
+
+
+def draw_swap_text(p: QPainter, rect: QRectF, flags, old: str, new: str, t: float, color: QColor) -> None:
+    """Troca de rotulo: o antigo some e o novo aparece (so opacidade) com desfoque de 2px que se dissolve.
+    O desfoque e aproximado com copias deslocadas de baixa opacidade (o QPainter nao tem blur de texto)."""
+    blur = MOTION["swap_blur"]
+    for text, alpha, b in ((old, 1 - t, blur * t), (new, t, blur * (1 - t))):
+        if not text or alpha <= 0.01:
+            continue
+        p.save()
+        p.setPen(color)
+        if b > 0.2:
+            p.setOpacity(alpha * 0.25)
+            for dx, dy in ((-b, 0), (b, 0), (0, -b), (0, b)):
+                p.drawText(rect.translated(dx, dy), flags, text)
+        p.setOpacity(alpha)
+        p.drawText(rect, flags, text)
+        p.restore()
+
 
 CATEGORIES = ["Anime", "Games", "Carros", "Natureza", "Abstrato", "Minimalista", "Cidades", "Outros"]
 
@@ -188,8 +329,8 @@ class _HoverMixin:
 
 
 # ======================= botoes =======================
-class AccentButton(QPushButton, _HoverMixin):
-    """Botao solido na cor de destaque; sem brilho, so um leve realce no topo e sombra curta."""
+class AccentButton(QPushButton, Interactive):
+    """Botao solido na cor de destaque. Hover escurece 2%, pressionar encolhe para 0.97, foco com anel de 2px."""
 
     def __init__(self, text: str, icon: str = "", pill: bool = True, ghost: bool = False, parent=None):
         super().__init__(text, parent)
@@ -197,13 +338,19 @@ class AccentButton(QPushButton, _HoverMixin):
         self.setCursor(Qt.PointingHandCursor)
         self.setFont(_font(self, 10, True))
         self.setStyleSheet("QPushButton { background: transparent; border: none; }")
-        self._init_hover()
-        if not ghost:
-            fx = QGraphicsDropShadowEffect(self)
-            fx.setBlurRadius(18)
-            fx.setOffset(0, 4)
-            fx.setColor(QColor(0, 0, 0, 120))
-            self.setGraphicsEffect(fx)
+        self._init_interactive()
+        self._old_text = ""
+        self.swap = Tween(self, "swap_ms")
+        self.swap.v = 1.0
+
+    def set_label(self, text: str) -> None:
+        """Troca o rotulo com o efeito de blur de 2px."""
+        if text == self.text():
+            return
+        self._old_text = self.text()
+        self.setText(text)
+        self.swap.v = 0.0
+        self.swap.to(1.0)
 
     def sizeHint(self) -> QSize:
         fm = self.fontMetrics()
@@ -213,20 +360,19 @@ class AccentButton(QPushButton, _HoverMixin):
     def paintEvent(self, _e) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        r = QRectF(self.rect()).adjusted(1, 1 + (1 if self.isDown() else 0), -1, -2)
+        r = QRectF(self.rect()).adjusted(4, 4, -4, -4)
         rad = r.height() / 2 if self.pill else 10
+        self.focus_ring(p, r, rad)
+        self.begin_paint(p)
         path = QPainterPath()
         path.addRoundedRect(r, rad, rad)
         if self.ghost:
-            p.fillPath(path, QColor(255, 255, 255, 14 + int(14 * self.hv)))
-            p.setPen(QPen(QColor(255, 255, 255, 30 + int(30 * self.hv)), 1))
+            p.fillPath(path, self.darken(QColor(36, 36, 44)))
+            p.setPen(QPen(QColor(255, 255, 255, 34), 1))
             p.drawPath(path)
             fg = TEXT
         else:
-            c = QColor(ACCENT).lighter(100 + int(10 * self.hv))
-            p.fillPath(path, c)
-            p.setPen(QPen(QColor(255, 255, 255, 40), 1))
-            p.drawLine(QPointF(r.left() + rad, r.top() + 0.5), QPointF(r.right() - rad, r.top() + 0.5))
+            p.fillPath(path, self.darken(ACCENT))
             fg = QColor("#0B0B0E") if ACCENT.lightness() > 190 else QColor("white")
         p.setFont(self.font())
         fm = self.fontMetrics()
@@ -236,34 +382,56 @@ class AccentButton(QPushButton, _HoverMixin):
         if self.icon_name:
             draw_icon(p, self.icon_name, QRectF(x, r.center().y() - 8, 16, 16), fg, 2.0)
             x += 24
-        p.setPen(fg)
-        p.drawText(QRectF(x, r.top(), tw + 2, r.height()), Qt.AlignVCenter | Qt.AlignLeft, self.text())
+        tr = QRectF(x, r.top(), max(tw, fm.horizontalAdvance(self._old_text)) + 2, r.height())
+        if self.swap.v < 1.0:
+            draw_swap_text(p, tr, Qt.AlignVCenter | Qt.AlignLeft, self._old_text, self.text(), self.swap.v, fg)
+        else:
+            p.setPen(fg)
+            p.drawText(tr, Qt.AlignVCenter | Qt.AlignLeft, self.text())
 
 
-class IconButton(QPushButton, _HoverMixin):
+class IconButton(QPushButton, Interactive):
     def __init__(self, icon: str, tip: str = "", parent=None):
         super().__init__(parent)
         self.icon_name = icon
         self.setToolTip(tip)
-        self.setFixedSize(42, 42)
+        self.setFixedSize(46, 46)
         self.setCursor(Qt.PointingHandCursor)
         self.setStyleSheet("QPushButton { background: transparent; border: none; }")
-        self._init_hover()
+        self._init_interactive()
+        self._old_icon = ""
+        self.swap = Tween(self, "swap_ms")
+        self.swap.v = 1.0
+
+    def set_icon(self, name: str) -> None:
+        if name == self.icon_name:
+            return
+        self._old_icon, self.icon_name = self.icon_name, name
+        self.swap.v = 0.0
+        self.swap.to(1.0)
 
     def paintEvent(self, _e) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        r = QRectF(self.rect()).adjusted(2.5, 2.5, -2.5, -2.5)
+        self.focus_ring(p, r, 12)
+        self.begin_paint(p)
         path = QPainterPath()
         path.addRoundedRect(r, 12, 12)
-        p.fillPath(path, SURFACE.lighter(100 + int(25 * self.hv)))
+        p.fillPath(path, self.darken(SURFACE_HI))
         p.setPen(QPen(LINE, 1))
         p.drawPath(path)
-        draw_icon(p, self.icon_name, QRectF(r.center().x() - 9, r.center().y() - 9, 18, 18), TEXT)
+        ir = QRectF(r.center().x() - 9, r.center().y() - 9, 18, 18)
+        if self.swap.v < 1.0 and self._old_icon:
+            p.setOpacity(1 - self.swap.v)
+            draw_icon(p, self._old_icon, ir, TEXT)
+            p.setOpacity(self.swap.v)
+        draw_icon(p, self.icon_name, ir, TEXT)
+        p.setOpacity(1)
 
 
 # ======================= barra lateral =======================
-class NavItem(QPushButton, _HoverMixin):
+class NavItem(QPushButton, Interactive):
     def __init__(self, icon: str, text: str, parent=None):
         super().__init__(text, parent)
         self.icon_name = icon
@@ -273,23 +441,25 @@ class NavItem(QPushButton, _HoverMixin):
         self.setObjectName("nav")  # para os sons
         self.setFont(_font(self, 10.5, False))
         self.setStyleSheet("QPushButton { background: transparent; border: none; }")
-        self._init_hover()
+        self._init_interactive()
 
     def paintEvent(self, _e) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        r = QRectF(self.rect()).adjusted(0, 2, 0, -2)
+        r = QRectF(self.rect()).adjusted(3, 4, -3, -4)
+        self.focus_ring(p, r, 11)
+        self.begin_paint(p)
         path = QPainterPath()
         path.addRoundedRect(r, 11, 11)
         on = self.isChecked()
         if on:
-            p.fillPath(path, _a(ACCENT, 38))
+            p.fillPath(path, self.darken(_a(ACCENT, 38)))
             p.setPen(Qt.NoPen)
             p.setBrush(ACCENT)
             p.drawRoundedRect(QRectF(r.left(), r.top() + 11, 3, r.height() - 22), 1.5, 1.5)
         elif self.hv > 0:
-            p.fillPath(path, QColor(255, 255, 255, int(10 * self.hv)))
-        fg = TEXT if on else QColor(MUTED).lighter(100 + int(40 * self.hv))
+            p.fillPath(path, QColor(0, 0, 0, int(255 * MOTION["hover_darken"] * self.hv * 3)))
+        fg = TEXT if on else MUTED.lighter(100 + int(40 * self.hv))
         draw_icon(p, self.icon_name, QRectF(r.left() + 16, r.center().y() - 10, 20, 20), fg)
         f = _font(self, 10.5, on)
         p.setFont(f)
@@ -523,6 +693,7 @@ class HeroBanner(QWidget):
 
 # ======================= cartoes =======================
 class WallCard(QWidget, _HoverMixin):
+    """Cartao de wallpaper (nao e QPushButton): hover, press 0.97 e foco implementados aqui."""
     activated = Signal(str)
     favorite = Signal(str)
 
@@ -535,13 +706,37 @@ class WallCard(QWidget, _HoverMixin):
         self.setMinimumSize(200, 140)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setFixedHeight(150)
-        self._init_hover()
+        self.setFocusPolicy(Qt.StrongFocus)
+        self._init_hover(MOTION["hover_ms"])
+        self._anim.setEasingCurve(ease_curve())
+        if REDUCED:
+            self._anim.setDuration(1)
+        self.prs = Tween(self, "press_ms")
+
+    def mousePressEvent(self, e) -> None:
+        if e.button() == Qt.LeftButton:
+            self.prs.to(1.0)
+
+    def keyPressEvent(self, e) -> None:
+        if e.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
+            self.activated.emit(self.key)
+        else:
+            super().keyPressEvent(e)
+
+    def focusInEvent(self, e) -> None:
+        self._kbd_focus = e.reason() in (Qt.TabFocusReason, Qt.BacktabFocusReason)
+        self.update()
+
+    def focusOutEvent(self, e) -> None:
+        self._kbd_focus = False
+        self.update()
 
     def _heart_rect(self) -> QRectF:
         return QRectF(self.width() - 42, 10, 32, 32)
 
     def mouseReleaseEvent(self, e) -> None:
-        if e.button() != Qt.LeftButton:
+        self.prs.to(0.0)
+        if e.button() != Qt.LeftButton or not self.rect().contains(e.position().toPoint()):
             return
         if self._heart_rect().contains(e.position()):
             self.fav = not self.fav
@@ -554,17 +749,24 @@ class WallCard(QWidget, _HoverMixin):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
-        lift = 2 * self.hv
-        r = QRectF(self.rect()).adjusted(1, 3 - lift, -1, -1 - lift)
-        if self.hv > 0:  # sombra curta, sem cor
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(0, 0, 0, int(90 * self.hv)))
-            p.drawRoundedRect(r.adjusted(4, 8, -4, 6), 14, 14)
+        r = QRectF(self.rect()).adjusted(3, 3, -3, -3)
+        if self.hasFocus() and getattr(self, "_kbd_focus", False):
+            w = MOTION["focus_ring"]
+            p.setPen(QPen(ACCENT, w))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(r.adjusted(-w, -w, w, w), 14 + w, 14 + w)
+        k = 1 - (1 - MOTION["press_scale"]) * self.prs.v  # pressionar: so transform
+        if k != 1:
+            c = r.center()
+            p.translate(c)
+            p.scale(k, k)
+            p.translate(-c)
         path = QPainterPath()
         path.addRoundedRect(r, 14, 14)
         p.save()
         p.setClipPath(path)
-        _cover(p, load_pix(self.thumb), r, 1.0 + 0.04 * self.hv)
+        _cover(p, load_pix(self.thumb), r)
+        p.fillRect(r, QColor(0, 0, 0, int(255 * MOTION["hover_darken"] * self.hv)))  # hover: escurece 2%
         g = QLinearGradient(r.bottomLeft(), r.topLeft())
         g.setColorAt(0, QColor(0, 0, 0, 215))
         g.setColorAt(0.55, QColor(0, 0, 0, 0))
@@ -579,7 +781,7 @@ class WallCard(QWidget, _HoverMixin):
             p.drawRoundedRect(br, 6, 6)
             p.setPen(TEXT)
             p.drawText(br, Qt.AlignCenter, self.badge)
-        hr = self._heart_rect().translated(0, -lift)
+        hr = self._heart_rect()
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(0, 0, 0, 120))
         p.drawRoundedRect(hr, 9, 9)
@@ -598,7 +800,7 @@ class WallCard(QWidget, _HoverMixin):
             p.setPen(QColor("#C2C4CC"))
             p.drawText(QRectF(r.left() + 14, r.bottom() - 24, r.width() - 28, 16), Qt.AlignLeft | Qt.AlignVCenter, self.sub)
         if self.hv > 0.05 and self.action:
-            p.setOpacity(self.hv)
+            p.setOpacity(self.hv)  # o botao Aplicar so aparece por opacidade
             p.setFont(_font(self, 9, True))
             aw = p.fontMetrics().horizontalAdvance(self.action) + 26
             ar = QRectF(r.right() - aw - 12, r.bottom() - 40, aw, 28)
@@ -609,7 +811,7 @@ class WallCard(QWidget, _HoverMixin):
             p.drawText(ar, Qt.AlignCenter, self.action)
             p.setOpacity(1)
         p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(ACCENT if self.hv > 0.5 else QColor(255, 255, 255, 22 + int(40 * self.hv)), 1.4 if self.hv > 0.5 else 1))
+        p.setPen(QPen(QColor(255, 255, 255, 22 + int(30 * self.hv)), 1))
         p.drawPath(path)
 
 
@@ -627,6 +829,46 @@ class CategoryCard(WallCard):
         super().paintEvent(e)
 
 
+class LinkButton(QPushButton, Interactive):
+    """Link de texto: o sublinhado desliza da esquerda para a direita em 250ms."""
+
+    def __init__(self, text: str, parent=None):
+        super().__init__(text, parent)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFont(_font(self, 9.5, True))
+        self.setStyleSheet("QPushButton { background: transparent; border: none; }")
+        self._init_interactive()
+        self.line = Tween(self, "link_ms")
+
+    def enterEvent(self, e) -> None:
+        self.line.to(1.0)
+        super().enterEvent(e)
+
+    def leaveEvent(self, e) -> None:
+        self.line.to(0.0)
+        super().leaveEvent(e)
+
+    def sizeHint(self) -> QSize:
+        return QSize(self.fontMetrics().horizontalAdvance(self.text()) + 16, 30)
+
+    def paintEvent(self, _e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(4, 3, -4, -3)
+        self.focus_ring(p, r, 6)
+        self.begin_paint(p)
+        p.setFont(self.font())
+        fm = p.fontMetrics()
+        tw = fm.horizontalAdvance(self.text())
+        x = r.center().x() - tw / 2
+        p.setPen(MUTED.lighter(100 + int(55 * self.hv)))
+        p.drawText(QRectF(x, r.top(), tw + 1, r.height()), Qt.AlignCenter, self.text())
+        if self.line.v > 0:
+            y = r.center().y() + fm.ascent() / 2 + 3
+            p.setPen(QPen(ACCENT, 1.5))
+            p.drawLine(QPointF(x, y), QPointF(x + tw * self.line.v, y))
+
+
 class SectionHeader(QWidget):
     more = Signal()
 
@@ -640,10 +882,7 @@ class SectionHeader(QWidget):
         h.addWidget(self.lbl)
         h.addStretch(1)
         if more_text:
-            b = QPushButton(f"{more_text}  →")
-            b.setCursor(Qt.PointingHandCursor)
-            b.setStyleSheet("QPushButton { background: transparent; border: none; color: #8B8D98; font-weight:600; }"
-                            "QPushButton:hover { color: #EDEDF0; }")
+            b = LinkButton(f"{more_text}  →")
             b.clicked.connect(self.more)
             h.addWidget(b)
 

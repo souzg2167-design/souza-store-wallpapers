@@ -41,6 +41,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox,
 from license import LicenseError, LicenseInfo, Licensing
 from gallery_admin import AdminStore, GalleryPublisher
 import ui_v3 as v3
+from splash import LockScreen, cloud_thumbs
 from monitor_setup import PORTRAIT, IdentifyOverlay, SetupDialog, normalize_layout
 
 import importlib.util
@@ -59,7 +60,7 @@ def load_web() -> bool:
     return QWebEngineView is not None
 
 APP_NAME = "SouzaPaper"
-APP_VERSION = "3.0.0"
+APP_VERSION = "3.1.0"
 SERVER_NAME = "SouzaPaper-singleton"
 APP_DIR = Path(os.environ.get("APPDATA", Path.home())) / APP_NAME
 THUMB_DIR = APP_DIR / "thumbs"
@@ -89,7 +90,7 @@ DEFAULT_CONFIG = {"library": [], "assignments": {}, "volume": 50, "muted": True,
                   "start_minimized": False, "minimize_to_tray": True, "bundled_seen": [], "transparency": True,
                   "pause_on_maximized": True, "pause_on_battery": True, "setup_done": False,
                   "monitor_layout": {}, "setup_devices": [], "gallery_seen": [],
-                  "theme": "vermelho", "favorites": [], "ui_sounds": True, "ui_sound_volume": 45, "monitor_order": [], "clone_mode": False}
+                  "theme": "vermelho", "favorites": [], "lock_screen": True, "ui_sounds": True, "ui_sound_volume": 45, "monitor_order": [], "clone_mode": False}
 SHELL_CLASSES = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"}
 LICENSE_RECHECK_MS = 6 * 3600 * 1000
 
@@ -1191,7 +1192,7 @@ class Updater(QObject):
 
 # ======================= Sons =======================
 SOUND_DIR = APP_DIR / "sons"
-SOUND_VERSION = 1
+SOUND_VERSION = 2
 
 
 def _synth(path: Path, notes: list, dur: float, vol: float = 0.35, rate: int = 44100) -> None:
@@ -1205,7 +1206,7 @@ def _synth(path: Path, notes: list, dur: float, vol: float = 0.35, rate: int = 4
         s0 = int(start * rate)
         for i in range(n - s0):
             t = i / rate
-            env = min(1.0, t / 0.006) * math.exp(-t * 26)
+            env = min(1.0, t / 0.006) * math.exp(-t * (6 if dur > 0.8 else 26))
             v = (math.sin(2 * math.pi * freq * t) + 0.18 * math.sin(4 * math.pi * freq * t)
                  + 0.06 * math.sin(6 * math.pi * freq * t)) * env * amp
             buf[s0 + i] += v
@@ -1231,6 +1232,8 @@ SOUND_SPECS = {
     "toggle":  ([(0, 880, 0.6), (0.03, 660, 0.45)], 0.13, 0.32),
     "success": ([(0, 784, 0.6), (0.07, 988, 0.55), (0.14, 1318, 0.5)], 0.42, 0.34),
     "error":   ([(0, 392, 0.7), (0.08, 311, 0.6)], 0.3, 0.38),
+    "start":   ([(0, 196, 0.9), (0.0, 392, 0.5), (0.07, 523, 0.55), (0.14, 659, 0.6), (0.21, 784, 0.65),
+                 (0.30, 1047, 0.55), (0.30, 523, 0.5), (0.30, 784, 0.4)], 1.1, 0.45),
 }
 
 
@@ -2291,8 +2294,7 @@ class MainWindow(QMainWindow):
                                     lambda: self._library_cards(lib),
                                     "Sua biblioteca está vazia — baixe algo da galeria.")
             paused = self.manager.manual_pause
-            self.pause_btn.icon_name = "play" if paused else "pause"
-            self.pause_btn.update()
+            self.pause_btn.set_icon("play" if paused else "pause")
         elif idx == 2:
             cats = self._categories()
             self.cat_grid.set_cards((base, tuple(cats)), lambda: self._category_cards(cats),
@@ -2687,6 +2689,10 @@ class MainWindow(QMainWindow):
         self.theme_box.picked.connect(lambda key: (self.set_opt("theme", key), self.apply_theme()))
         form.addRow("Cor do app", self.theme_box)
 
+        lockcb = QCheckBox("Mostrar a tela de entrada (START) ao abrir", checked=d["lock_screen"])
+        lockcb.toggled.connect(lambda c: self.set_opt("lock_screen", c))
+        form.addRow("Entrada", lockcb)
+
         snd = QCheckBox("Sons da interface", checked=d["ui_sounds"])
         snd.toggled.connect(lambda c: self.set_opt("ui_sounds", c))
         self.snd_vol = QSlider(Qt.Horizontal, minimum=0, maximum=100, value=d["ui_sound_volume"])
@@ -2855,9 +2861,8 @@ class MainWindow(QMainWindow):
         paused = self.manager.manual_pause
         self.t_pause.setText("Retomar" if paused else "Pausar")
         if hasattr(self, "pause_btn"):
-            self.pause_btn.icon_name = "play" if paused else "pause"
+            self.pause_btn.set_icon("play" if paused else "pause")
             self.pause_btn.setToolTip("Retomar wallpapers" if paused else "Pausar wallpapers")
-            self.pause_btn.update()
         self.t_mute.setText("Ativar som" if self.config.data["muted"] else "Silenciar")
 
     def toggle_pause(self) -> None:
@@ -2971,8 +2976,28 @@ def main() -> int:
     server.newConnection.connect(lambda: (server.nextPendingConnection(), window.bring_to_front()))
 
     if not (args.minimized or config.data["start_minimized"]):
-        window.show()
-        QTimer.singleShot(150, window.run_setup)  # primeira vez ou monitores mudaram
+        def open_main():
+            window.show()
+            QTimer.singleShot(150, window.run_setup)  # primeira vez ou monitores mudaram
+
+        if config.data["lock_screen"]:
+            lock = LockScreen(QPixmap(str(ASSETS / "logo.png")), lambda: window.sounds.play("start"))
+            v3.set_accent(theme_colors(config.data["theme"])[0])
+
+            def feed():  # os wallpapers da nuvem vao chegando conforme a galeria baixa as miniaturas
+                imgs = cloud_thumbs(THUMB_DIR)
+                if len(imgs) < 6:
+                    imgs += [thumb_path(x) for x in config.data["library"] if thumb_path(x).exists()]
+                lock.set_images(imgs)
+            feed()
+            feeder = QTimer(lock, interval=1500)
+            feeder.timeout.connect(feed)
+            feeder.start()
+            lock.started.connect(open_main)
+            window.lock_screen = lock
+            lock.showFullScreen()
+        else:
+            open_main()
     else:
         window.setup_pending = True
     try:
