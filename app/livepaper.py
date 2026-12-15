@@ -30,17 +30,17 @@ except ImportError:  # sem o modulo: cai no caminho por CPU (mais pesado, mas fu
     HAS_VIDEO_WIDGET = False
 from PySide6.QtNetwork import (QLocalServer, QLocalSocket, QNetworkAccessManager,
                                QNetworkReply, QNetworkRequest)
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox,
-                               QDialog, QFileDialog, QFormLayout, QFrame, QGridLayout,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox,
+                               QDialog, QFileDialog, QInputDialog, QFormLayout, QFrame,
                                QHBoxLayout, QLabel, QLineEdit, QListView,
                                QListWidget, QListWidgetItem, QMainWindow, QMenu,
-                               QMessageBox, QPlainTextEdit, QProgressBar, QProgressDialog, QSizePolicy, QPushButton, QSlider,
+                               QMessageBox, QPlainTextEdit, QProgressBar, QProgressDialog, QScrollArea, QPushButton, QSlider,
                                QStackedLayout, QStackedWidget, QSystemTrayIcon,
                                QVBoxLayout, QWidget)
 
 from license import LicenseError, LicenseInfo, Licensing
 from gallery_admin import AdminStore, GalleryPublisher
-import home_ui as hui
+import ui_v3 as v3
 from monitor_setup import PORTRAIT, IdentifyOverlay, SetupDialog, normalize_layout
 
 import importlib.util
@@ -59,7 +59,7 @@ def load_web() -> bool:
     return QWebEngineView is not None
 
 APP_NAME = "SouzaPaper"
-APP_VERSION = "2.6.0"
+APP_VERSION = "3.0.0"
 SERVER_NAME = "SouzaPaper-singleton"
 APP_DIR = Path(os.environ.get("APPDATA", Path.home())) / APP_NAME
 THUMB_DIR = APP_DIR / "thumbs"
@@ -89,7 +89,7 @@ DEFAULT_CONFIG = {"library": [], "assignments": {}, "volume": 50, "muted": True,
                   "start_minimized": False, "minimize_to_tray": True, "bundled_seen": [], "transparency": True,
                   "pause_on_maximized": True, "pause_on_battery": True, "setup_done": False,
                   "monitor_layout": {}, "setup_devices": [], "gallery_seen": [],
-                  "theme": "azul", "ui_sounds": True, "ui_sound_volume": 45, "monitor_order": [], "clone_mode": False}
+                  "theme": "vermelho", "favorites": [], "ui_sounds": True, "ui_sound_volume": 45, "monitor_order": [], "clone_mode": False}
 SHELL_CLASSES = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"}
 LICENSE_RECHECK_MS = 6 * 3600 * 1000
 
@@ -892,25 +892,32 @@ QLineEdit, QComboBox, QPlainTextEdit { background: rgba(10, 20, 44, 140); }
 # cada tema troca as cores-base do STYLE (azul) pelas dele; aplica na hora, sem reiniciar
 BASE_TOKENS = ("#1E6BFF", "#00B4FF", "#4D8DFF", "#7FB2FF", "#38CFFF", "56,140,255", "30,107,255",
                "#070B14", "#04060C", "#0A1226", "#05080F", "#0D1628", "#1C2C52", "#1A2440", "#0A2A8A")
-THEMES = {
-    "azul":     ("Azul Souza", BASE_TOKENS),
-    "vermelho": ("Vermelho Sangue", ("#E0243A", "#FF6B4A", "#FF4D63", "#FF8C9A", "#FF9A80", "255,70,90", "224,36,58",
-                                     "#120608", "#0A0304", "#1F0A0E", "#0C0405", "#1E0C10", "#4A1C24", "#3A1A20", "#7A0E1C")),
-    "roxo":     ("Roxo Neon", ("#8B3DFF", "#E040FB", "#A66BFF", "#C9A2FF", "#EE7BFF", "160,90,255", "139,61,255",
-                               "#0C0716", "#06040C", "#160C2A", "#08050F", "#160E2A", "#33205A", "#26193F", "#4A1A9A")),
-    "verde":    ("Verde Matrix", ("#12B76A", "#3DDC97", "#32D583", "#7AE8B5", "#6CF0B4", "40,200,120", "18,183,106",
-                                  "#05100B", "#030A06", "#0A1E14", "#040C08", "#0B1C14", "#1A4030", "#143024", "#0B5A36")),
-    "dourado":  ("Dourado", ("#E0A100", "#FFD24A", "#F0B82E", "#FFD98A", "#FFE38A", "240,180,40", "224,161,0",
-                             "#100C04", "#0A0702", "#1E170A", "#0C0904", "#1C150A", "#44361A", "#332812", "#7A5200")),
-    "rosa":     ("Rosa Sakura", ("#FF4F9A", "#FF9AC8", "#FF6FAE", "#FFB3D4", "#FFB8D8", "255,90,160", "255,79,154",
-                                 "#12070D", "#0A0408", "#200C17", "#0C0509", "#1E0E17", "#4A2036", "#361828", "#8A1E52")),
-    "mono":     ("Preto & Branco", ("#E8E8E8", "#FFFFFF", "#D0D0D0", "#F2F2F2", "#FFFFFF", "200,200,200", "160,160,160",
-                                    "#0A0A0A", "#050505", "#141414", "#080808", "#161616", "#333333", "#262626", "#3A3A3A")),
+ACCENTS = {  # cores sobrias, sem neon
+    "vermelho": ("Vermelho", "#E5484D"),
+    "azul":     ("Azul", "#3E7BFA"),
+    "roxo":     ("Roxo", "#8E5CF6"),
+    "verde":    ("Verde", "#2FB67C"),
+    "laranja":  ("Laranja", "#F0883E"),
+    "rosa":     ("Rosa", "#E25C9A"),
+    "dourado":  ("Dourado", "#D9A441"),
+    "mono":     ("Branco", "#E6E6E6"),
 }
+NEUTRAL = ("#0B0B0E", "#08080A", "#0E0E12", "#0A0A0D", "#141418", "#26262E", "#1E1E24", "#1B1B21")
+
+
+def _theme_tokens(accent: str) -> tuple:
+    c = QColor(accent)
+    light = c.lighter(112).name()
+    lighter = c.lighter(135).name()
+    rgb = f"{c.red()},{c.green()},{c.blue()}"
+    return (accent, light, light, lighter, lighter, rgb, rgb) + NEUTRAL
+
+
+THEMES = {k: (label, _theme_tokens(color)) for k, (label, color) in ACCENTS.items()}
 
 
 def theme_colors(name: str) -> tuple:
-    return THEMES.get(name, THEMES["azul"])[1]
+    return THEMES.get(name, THEMES["vermelho"])[1]
 
 
 def themed_style(name: str, glass: bool) -> str:
@@ -1503,6 +1510,7 @@ class GalleryPage(QWidget):
         self.auto_timer = QTimer(self, interval=GALLERY_REFRESH_MS)
         self.auto_timer.timeout.connect(lambda: self.refresh(silent=True))
         self.auto_timer.start()
+        QTimer.singleShot(1200, self._first_load)
 
         v = QVBoxLayout(self)
         v.setContentsMargins(24, 20, 24, 16)
@@ -1525,6 +1533,23 @@ class GalleryPage(QWidget):
         self.add_dir_btn.clicked.connect(self.publish_folder)
         top.addWidget(self.add_dir_btn)
         v.addLayout(top)
+        chips = QHBoxLayout()
+        chips.setSpacing(8)
+        self.cat_btns = {}
+        self.category = ""
+        for name in ["Todos"] + v3.CATEGORIES:
+            b = QPushButton(name, checkable=True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setStyleSheet("QPushButton { background: transparent; border: 1px solid transparent; border-radius: 10px;"
+                            " padding: 7px 14px; color: #8B8D98; font-weight: 600; }"
+                            "QPushButton:hover { color: #EDEDF0; }"
+                            "QPushButton:checked { color: #EDEDF0; background: #1B1B21; border-color: rgba(255,255,255,0.08); }")
+            b.clicked.connect(lambda _=False, n=name: self.set_category("" if n == "Todos" else n))
+            chips.addWidget(b)
+            self.cat_btns[name] = b
+        self.cat_btns["Todos"].setChecked(True)
+        chips.addStretch(1)
+        v.addLayout(chips)
         self.status = QLabel("Wallpapers novos aparecem aqui assim que forem lançados.", objectName="muted")
         self.status.setWordWrap(True)
         v.addWidget(self.status)
@@ -1613,6 +1638,18 @@ class GalleryPage(QWidget):
         files = [str(Path(f).resolve()) for f in files if kind_of(f) in ("video", "image")]
         if not files:
             return
+        cats = ["Automático (nome da pasta)"] + v3.CATEGORIES
+        cat, ok = QInputDialog.getItem(self, APP_NAME, f"Categoria de {len(files)} wallpaper(s):", cats, 0, False)
+        if not ok:
+            return
+        self.pending_cats = {}
+        for f in files:
+            if cat == cats[0]:
+                parent = Path(f).parent.name.strip().lower()
+                match = next((c for c in v3.CATEGORIES if c.lower() == parent or c.lower().rstrip("s") == parent.rstrip("s")), "")
+                self.pending_cats[f] = match or "Outros"
+            else:
+                self.pending_cats[f] = cat
         self.pending = files
         self._waiting = set(files)
         self.add_btn.setEnabled(False)
@@ -1633,7 +1670,7 @@ class GalleryPage(QWidget):
                   if kind_of(f) == "video" and thumb_path(f).exists()}
         self.progress.setMaximum(0)
         self.progress.show()
-        self.publisher.publish(self.pending, thumbs)
+        self.publisher.publish(self.pending, thumbs, self.pending_cats)
 
     def _on_publish_progress(self, sent: int, total: int) -> None:
         self.progress.show()
@@ -1672,6 +1709,11 @@ class GalleryPage(QWidget):
                          QNetworkRequest.NoLessSafeRedirectPolicy)
         req.setTransferTimeout(30000)
         return req
+
+    def _first_load(self) -> None:
+        if not self.loaded_once:
+            self.loaded_once = True
+            self.refresh(silent=True)
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -1817,11 +1859,19 @@ class GalleryPage(QWidget):
             title = self.entries[wid].get("title", wid)
             item.setText(("✓ " if self.local_path(wid).exists() else "") + title)
 
+    def set_category(self, name: str) -> None:
+        self.category = name
+        for n, b in self.cat_btns.items():
+            b.setChecked(n == (name or "Todos"))
+        self.filter_items(self.search.text())
+
     def filter_items(self, text: str) -> None:
         t = text.lower().strip()
         for wid, item in self.items.items():
-            hay = f"{wid} {self.entries[wid].get('title', '')}".lower()
-            item.setHidden(bool(t) and t not in hay)
+            w = self.entries[wid]
+            hay = f"{wid} {w.get('title', '')} {w.get('category', '')}".lower()
+            cat_ok = not self.category or (w.get("category") or "Outros") == self.category
+            item.setHidden(not cat_ok or (bool(t) and t not in hay))
 
     def update_detail(self) -> None:
         item = self.grid.currentItem()
@@ -1975,20 +2025,24 @@ class MainWindow(QMainWindow):
         h = QHBoxLayout(root)
         h.setContentsMargins(0, 0, 0, 0)
         h.setSpacing(0)
-        h.addWidget(self._build_sidebar())
+        self.sidebar = v3.Sidebar(QPixmap(str(ASSETS / "logo.png")),
+                                  [("home", "Início"), ("explore", "Explorar"), ("grid", "Categorias"),
+                                   ("heart", "Favoritos"), ("download", "Downloads"), ("monitor", "Monitores"),
+                                   ("gear", "Configurações")], self.show_about)
+        self.sidebar.navigate.connect(lambda i: self.pages.setCurrentIndex(i))
+        h.addWidget(self.sidebar)
         self.pages = QStackedWidget()
         self.gallery = GalleryPage(self)
-        self.pages.addWidget(self._build_home())
-        self.pages.addWidget(self.gallery)
-        self.pages.addWidget(self._build_library())
-        self.pages.addWidget(self._build_monitors())
-        self.pages.addWidget(self._build_settings())
+        self.pages.addWidget(self._build_home())        # 0
+        self.pages.addWidget(self.gallery)               # 1
+        self.pages.addWidget(self._build_categories())   # 2
+        self.pages.addWidget(self._build_favorites())    # 3
+        self.pages.addWidget(self._build_library())      # 4
+        self.pages.addWidget(self._build_monitors())     # 5
+        self.pages.addWidget(self._build_settings())     # 6
         h.addWidget(self.pages, 1)
-        self.sidebar.setParent(root)
-        self.sidebar.move(0, 0)
-        self.sidebar.raise_()
         self.setCentralWidget(root)
-        self.statusBar().setStyleSheet("background:#0d0a16; color:#8c84a8;")
+        self.statusBar().setStyleSheet("background:#0B0B0E; color:#8B8D98;")
 
         self._build_tray()
         self.gallery.sync_admin()
@@ -2045,187 +2099,157 @@ class MainWindow(QMainWindow):
 
     # ---------- inicio ----------
     def go(self, index: int) -> None:
-        self.nav.button(index).setChecked(True)
+        self.sidebar.select(index)
         self.pages.setCurrentIndex(index)
 
-    def _build_home(self) -> QWidget:
+    def show_about(self) -> None:
+        QMessageBox.about(self, APP_NAME, f"<b>{APP_NAME} {APP_VERSION}</b><br>Wallpapers animados leves para Windows."
+                          "<br>Pausa sozinho em jogos, janelas maximizadas e na bateria.<br><br>© Souza Store")
+
+    def _scroll_page(self):
         page = QWidget(objectName="page")
-        v = QVBoxLayout(page)
-        v.setContentsMargins(26, 22, 26, 20)
-        v.setSpacing(16)
+        outer = QVBoxLayout(page)
+        outer.setContentsMargins(0, 0, 0, 0)
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.NoFrame)
+        area.setStyleSheet("QScrollArea { background: transparent; } QScrollArea > QWidget > QWidget { background: transparent; }")
+        body = QWidget()
+        v = QVBoxLayout(body)
+        v.setContentsMargins(26, 18, 26, 24)
+        v.setSpacing(14)
+        area.setWidget(body)
+        outer.addWidget(area)
+        return page, v
 
-        head = QHBoxLayout()
-        hv = QVBoxLayout()
-        hv.setSpacing(4)
-        user = os.environ.get("USERNAME") or "Usuário"
-        self.hello_lbl = QLabel()
-        self.hello_tpl = f"Olá, <span style='color:{{accent}}'>{user}</span>!"
-        self.hello_lbl.setStyleSheet("font-size:26px; font-weight:800; background:transparent;")
-        hv.addWidget(self.hello_lbl)
-        ver = QHBoxLayout()
-        ver.setSpacing(8)
-        ver.addWidget(QLabel("Versão:", objectName="muted"))
-        ver.addWidget(QLabel(f"v{APP_VERSION}", objectName="chip"))
-        ver.addStretch(1)
-        hv.addLayout(ver)
-        head.addLayout(hv)
-        head.addStretch(1)
-        about = hui.GlowButton("Sobre o programa", outline=True)
-        about.clicked.connect(lambda: QMessageBox.about(
-            self, APP_NAME, f"<b>{APP_NAME} {APP_VERSION}</b><br>Wallpapers animados leves para Windows."
-            "<br>Pausa sozinho em jogos e na bateria.<br><br>© Souza Store"))
-        head.addWidget(about, 0, Qt.AlignTop)
-        v.addLayout(head)
+    def _top_bar(self, v: QVBoxLayout) -> None:
+        top = QHBoxLayout()
+        top.setSpacing(10)
+        search = QLineEdit(placeholderText="Buscar wallpapers...")
+        search.setFixedHeight(44)
+        search.setMaximumWidth(460)
+        search.setStyleSheet("QLineEdit { background:#141418; border:1px solid rgba(255,255,255,0.07);"
+                             " border-radius:12px; padding:0 16px; font-size:13px; }")
+        search.returnPressed.connect(lambda: (self.gallery.search.setText(search.text()), self.go(1)))
+        top.addWidget(search, 1)
+        top.addStretch(1)
+        self.pause_btn = v3.IconButton("pause", "Pausar wallpapers")
+        self.pause_btn.clicked.connect(lambda: (self.toggle_pause(), self.refresh_home()))
+        top.addWidget(self.pause_btn)
+        fav = v3.IconButton("heart", "Favoritos")
+        fav.clicked.connect(lambda: self.go(3))
+        top.addWidget(fav)
+        cfg = v3.IconButton("gear", "Configurações")
+        cfg.clicked.connect(lambda: self.go(6))
+        top.addWidget(cfg)
+        v.addLayout(top)
 
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(18)
-        grid.setVerticalSpacing(18)
-        grid.setColumnStretch(0, 3)
-        grid.setColumnStretch(1, 2)
-        grid.setRowStretch(1, 1)
-
-        stats = QHBoxLayout()
-        stats.setSpacing(18)
-        self.st_lic = self._stat_card("🛡", "Licença")
-        self.st_lib = self._stat_card("🖼", "Na biblioteca", gold=True)
-        self.st_gal = self._stat_card("☁", "Na galeria", action=("Ver galeria", lambda: self.go(1)))
-        for c in (self.st_lic, self.st_lib, self.st_gal):
-            stats.addWidget(c[0], 1)
-        grid.addLayout(stats, 0, 0)
-
-        hero = hui.GlowCard(glow="center-right", strength=0.42, hover=False)
-        hero.setMinimumHeight(250)
-        hl = QHBoxLayout(hero)
-        hl.setContentsMargins(34, 28, 30, 28)
-        tv = QVBoxLayout()
-        tv.setSpacing(10)
-        tv.addStretch(1)
-        self.hero_title = QLabel()
-        self.hero_title.setStyleSheet("font-size:38px; font-weight:900; letter-spacing:1px; background:transparent;")
-        tv.addWidget(self.hero_title)
-        sub = QLabel("Wallpapers animados no seu desktop, leves de verdade.\n"
-                     "Pausam sozinhos em jogos, janelas maximizadas e na bateria.")
-        sub.setStyleSheet("font-size:14px; color:#C9CDD8; background:transparent;")
-        tv.addWidget(sub)
-        tv.addSpacing(14)
-        cta = hui.GlowButton("Escolher wallpaper")
-        cta.setMinimumHeight(54)
-        cta.clicked.connect(lambda: self.go(1))
-        row = QHBoxLayout()
-        row.addWidget(cta)
-        row.addStretch(1)
-        tv.addLayout(row)
-        tv.addStretch(1)
-        hl.addLayout(tv, 1)
-        logo = QLabel()
-        logo.setStyleSheet("background:transparent;")
-        lp = QPixmap(str(ASSETS / "logo.png"))
-        if not lp.isNull():
-            logo.setPixmap(lp.scaled(190, 190, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-            hui._shadow(logo, 60, 0, QColor(0, 0, 0, 200))
-        hl.addWidget(logo, 0, Qt.AlignVCenter)
-        grid.addWidget(hero, 1, 0)
-
-        tools = hui.GlowCard(glow="none", strength=0.0, hover=False)
-        tl = QVBoxLayout(tools)
-        tl.setContentsMargins(20, 16, 20, 18)
-        tl.setSpacing(12)
-        th = QHBoxLayout()
-        th.addWidget(QLabel("▦  <b>Ferramentas</b>", styleSheet="font-size:16px; background:transparent;"))
-        th.addStretch(1)
-        tl.addLayout(th)
-        tr = QHBoxLayout()
-        tr.setSpacing(14)
-        for icon, name, desc, c1, c2, idx in (("☁", "Galeria", "Wallpapers novos", "#FF4D6A", "#B3122E", 1),
-                                              ("🖼", "Biblioteca", "Seus wallpapers", "#8E6BFF", "#4B2BD6", 2),
-                                              ("🖥", "Monitores", "Um por tela", "#22D3C5", "#1C6FE0", 3),
-                                              ("🎨", "Temas", "Cores do app", "#FFB23E", "#E0482B", 4)):
-            t = hui.Tile(icon, name, desc, c1, c2)
-            t.clicked.connect(lambda _=False, i=idx: self.go(i))
-            tr.addWidget(t, 1)
-        tl.addLayout(tr)
-        grid.addWidget(tools, 2, 0)
-
-        feat = hui.GlowCard(glow="corner", strength=0.18, hover=False)
-        fl = QVBoxLayout(feat)
-        fl.setContentsMargins(18, 16, 18, 18)
-        fl.setSpacing(12)
-        fh = QHBoxLayout()
-        fh.addWidget(QLabel("✦  <b>Em destaque</b>", styleSheet="font-size:16px; background:transparent;"))
-        fh.addStretch(1)
-        more = QPushButton("ver tudo  ›")
-        more.setCursor(Qt.PointingHandCursor)
-        more.setStyleSheet("QPushButton { background: transparent; border: none; color: #9AA0AE; padding: 2px; }"
-                           "QPushButton:hover { color: white; }")
-        more.clicked.connect(lambda: self.go(1))
-        fh.addWidget(more)
-        fl.addLayout(fh)
-        self.carousel = hui.Carousel()
-        self.carousel.clicked.connect(self.apply_featured)
-        fl.addWidget(self.carousel, 1)
-        grid.addWidget(feat, 0, 1, 2, 1)
-
-        now = hui.GlowCard(glow="corner", strength=0.22, hover=False, border_accent=True)
-        nl = QVBoxLayout(now)
-        nl.setContentsMargins(20, 16, 20, 18)
-        nl.setSpacing(10)
-        nh = QHBoxLayout()
-        nh.addWidget(QLabel("〰  <b>Seu desktop agora</b>", styleSheet="font-size:16px; background:transparent;"))
-        nh.addStretch(1)
-        det = QPushButton("monitores  ›")
-        det.setCursor(Qt.PointingHandCursor)
-        det.setStyleSheet("QPushButton { background: transparent; border: none; color: #9AA0AE; padding: 2px; }"
-                          "QPushButton:hover { color: white; }")
-        det.clicked.connect(lambda: self.go(3))
-        nh.addWidget(det)
-        nl.addLayout(nh)
-        self.now_box = QVBoxLayout()
-        self.now_box.setSpacing(6)
-        nl.addLayout(self.now_box)
-        nl.addStretch(1)
-        self.home_pause = hui.GlowButton("")
-        self.home_pause.clicked.connect(lambda: (self.toggle_pause(), self.refresh_home()))
-        nl.addWidget(self.home_pause)
-        grid.addWidget(now, 2, 1)
-        v.addLayout(grid, 1)
+    def _build_home(self) -> QWidget:
+        page, v = self._scroll_page()
+        self._top_bar(v)
+        self.hero = v3.HeroBanner()
+        self.hero.explore.connect(lambda: self.go(1))
+        self.hero.apply_item.connect(self.apply_featured)
+        v.addWidget(self.hero)
+        h1 = v3.SectionHeader("Categorias")
+        h1.more.connect(lambda: self.go(2))
+        v.addWidget(h1)
+        self.home_cats = v3.CardRow(6)
+        v.addWidget(self.home_cats)
+        h2 = v3.SectionHeader("Em destaque")
+        h2.more.connect(lambda: self.go(1))
+        v.addWidget(h2)
+        self.home_feat = v3.CardRow(4)
+        v.addWidget(self.home_feat)
+        h3 = v3.SectionHeader("Sua biblioteca", "Ver tudo")
+        h3.more.connect(lambda: self.go(4))
+        v.addWidget(h3)
+        self.home_lib = v3.CardRow(4)
+        v.addWidget(self.home_lib)
+        v.addStretch(1)
         return page
 
-    def _stat_card(self, icon: str, label: str, gold: bool = False, action=None):
-        card = hui.GlowCard(glow="corner", strength=0.16 if not gold else 0.0, border_accent=False)
-        if gold:
-            card.setStyleSheet("")
-            card.gold = True
-        card.setMinimumHeight(118)
-        cv = QVBoxLayout(card)
-        cv.setContentsMargins(18, 16, 18, 16)
-        cv.setSpacing(6)
-        top = QHBoxLayout()
-        top.setSpacing(12)
-        top.addWidget(hui.IconBadge(icon, gold=gold))
-        val = QLabel("—")
-        val.setStyleSheet("font-size:22px; font-weight:800; background:transparent;"
-                          + ("color:#F5B53D;" if gold else ""))
-        top.addWidget(val, 1)
-        cv.addLayout(top)
-        cv.addWidget(QLabel(label, objectName="muted", styleSheet="background:transparent;"))
-        if action:
-            b = hui.GlowButton(action[0], outline=True)
-            b.clicked.connect(action[1])
-            cv.addWidget(b, 0, Qt.AlignLeft)
-        cv.addStretch(1)
-        return card, val, icon
+    def _build_categories(self) -> QWidget:
+        page, v = self._scroll_page()
+        v.addWidget(QLabel("Categorias", objectName="h1"))
+        v.addWidget(QLabel("Escolha uma categoria para ver os wallpapers dela na galeria.", objectName="muted"))
+        self.cat_grid = v3.CardRow(4)
+        v.addWidget(self.cat_grid)
+        v.addStretch(1)
+        return page
 
-    def featured_items(self) -> list:
-        items = []
-        for path in self.config.data["library"]:
-            tp = thumb_path(path)
-            if tp.exists():
-                items.append((str(tp), Path(path).stem.replace("_", " ").replace("-", " ").title()[:40], path))
-        for wid, w in list(self.gallery.entries.items()):
+    def _build_favorites(self) -> QWidget:
+        page, v = self._scroll_page()
+        v.addWidget(QLabel("Favoritos", objectName="h1"))
+        v.addWidget(QLabel("Toque no coração de qualquer wallpaper para guardar aqui.", objectName="muted"))
+        self.fav_grid = v3.CardRow(4)
+        v.addWidget(self.fav_grid)
+        v.addStretch(1)
+        return page
+
+    # dados para os cartoes
+    def _gallery_cards(self, wids: list, sub: bool = True) -> list:
+        favs = set(self.config.data["favorites"])
+        out = []
+        for wid in wids:
+            w = self.gallery.entries.get(wid)
+            if not w:
+                continue
             tf = self.gallery._thumb_file(wid)
-            if tf.exists():
-                items.append((str(tf), w.get("title", wid)[:40], f"g:{wid}"))
-        return items[:24]
+            badge = "4K" if int(w.get("width") or 0) >= 3800 else {"video": "VÍDEO", "gif": "GIF"}.get(w.get("kind"), "")
+            c = v3.WallCard(f"g:{wid}", w.get("title", wid), tf if tf.exists() else None, badge,
+                            f"g:{wid}" in favs, w.get("category", "") if sub else "")
+            c.activated.connect(self.apply_featured)
+            c.favorite.connect(self.toggle_favorite)
+            out.append(c)
+        return out
+
+    def _library_cards(self, paths: list) -> list:
+        favs = set(self.config.data["favorites"])
+        out = []
+        for path in paths:
+            tp = thumb_path(path)
+            badge = {"video": "VÍDEO", "gif": "GIF", "html": "WEB"}.get(kind_of(path) or "", "")
+            c = v3.WallCard(path, Path(path).stem.replace("_", " ").replace("-", " ")[:40],
+                            tp if tp.exists() else None, badge, path in favs)
+            c.activated.connect(self.apply_featured)
+            c.favorite.connect(self.toggle_favorite)
+            out.append(c)
+        return out
+
+    def _categories(self) -> list:
+        counts = {}
+        thumb = {}
+        for wid, w in self.gallery.entries.items():
+            cat = w.get("category") or "Outros"
+            counts[cat] = counts.get(cat, 0) + 1
+            tf = self.gallery._thumb_file(wid)
+            if cat not in thumb and tf.exists():
+                thumb[cat] = tf
+        order = [c for c in v3.CATEGORIES if c in counts] + sorted(c for c in counts if c not in v3.CATEGORIES)
+        return [(c, counts[c], thumb.get(c)) for c in order]
+
+    def _category_cards(self, cats: list) -> list:
+        out = []
+        for name, n, tf in cats:
+            c = v3.CategoryCard(name, n, tf)
+            c.activated.connect(lambda key: self.open_category(key[4:]))
+            out.append(c)
+        return out
+
+    def open_category(self, name: str) -> None:
+        self.gallery.set_category(name)
+        self.go(1)
+
+    def toggle_favorite(self, key: str) -> None:
+        favs = self.config.data["favorites"]
+        if key in favs:
+            favs.remove(key)
+        else:
+            favs.insert(0, key)
+            self.sounds.play("toggle")
+        self.config.save()
+        self.refresh_home(force=True)
 
     def apply_featured(self, key: str) -> None:
         if key.startswith("g:"):
@@ -2233,83 +2257,51 @@ class MainWindow(QMainWindow):
             item = self.gallery.items.get(wid)
             if item:
                 self.gallery.grid.setCurrentItem(item)
-                self.go(1)
                 self.gallery.download_selected(True)
             return
         if self.manager.apply(None if self.config.data["clone_mode"] else self.target.currentData(), key):
             self.sounds.play("success")
             self.statusBar().showMessage(f"Aplicado: {Path(key).name}", 4000)
 
-    def refresh_home(self) -> None:
-        if not hasattr(self, "now_box") or self.pages.currentIndex() != 0 or not self.isVisible():
+    def refresh_home(self, force: bool = False) -> None:
+        if not hasattr(self, "home_cats") or not self.isVisible():
             return
-        a, b = theme_colors(self.config.data["theme"])[:2]
-        hui.set_accent(a, b)
-        self.hello_lbl.setText(self.hello_tpl.replace("{accent}", a))
-        self.hero_title.setText(f"SOUZA <span style='color:{a}'>PAPER</span>")
-        i = self.license_info
-        self.st_lic[1].setText(i.expiry_text if i else "Sem licença")
-        self.st_lib[1].setText(str(len(self.config.data["library"])))
-        self.st_gal[1].setText(str(len(self.gallery.entries)))
-        self.carousel.set_items(self.featured_items())
-
-        while self.now_box.count():
-            w = self.now_box.takeAt(0).widget()
-            if w:
-                w.deleteLater()
-        paused = self.manager.manual_pause or self.manager.battery_paused
-        for m in self.ordered_monitors():
-            path = self.config.data["assignments"].get(m["device"])
-            dot = "#9AA0AE" if not path else ("#F5B53D" if paused else "#3DDC97")
-            name = Path(path).stem[:26] if path else "Wallpaper do Windows"
-            lbl = QLabel(f"<span style='color:{dot}'>●</span>&nbsp; <b>Monitor {self.monitor_number(m)}</b>"
-                         f" <span style='color:#7D8494'>· {m['w']}x{m['h']}</span><br>"
-                         f"<span style='color:#9AA0AE'>&nbsp;&nbsp;&nbsp;&nbsp;{name}</span>")
-            lbl.setStyleSheet("background:transparent;")
-            self.now_box.addWidget(lbl)
-        if not self.manager.monitors:
-            self.now_box.addWidget(QLabel("Nenhum monitor detectado.", objectName="muted"))
-        self.home_pause.setText("▶   Retomar wallpapers" if self.manager.manual_pause else "⏸   Pausar wallpapers")
-        for w in self.findChildren(QWidget):
-            if isinstance(w, (hui.GlowCard, hui.GlowButton, hui.Tile, hui.IconBadge)):
-                w.update()
-
-    # ---------- sidebar ----------
-    def _build_sidebar(self) -> QWidget:
-        bar = HoverSidebar()
-        v = QVBoxLayout(bar)
-        v.setContentsMargins(0, 0, 0, 14)
-        v.setSpacing(4)
-        head = brand_header()
-        for lbl in head.findChildren(QLabel):
-            if lbl.pixmap().isNull():  # textos da marca so com a barra aberta; a logo fica sempre
-                lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-                lbl.hide()
-                bar.extras.append(lbl)
-        v.addWidget(head)
-        v.addSpacing(30)
-        self.nav = QButtonGroup(self)
-        for i, name in enumerate(("⌂", "☁", "🖼", "🖥", "⚙")):
-            label = ("Início", "Galeria", "Biblioteca", "Monitores", "Configurações")[i]
-            b = QPushButton(f"{name}     {label}", objectName="nav", checkable=True)
-            b.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-            b.setToolTip(label)
-            b.clicked.connect(lambda _=False, i=i: self.pages.setCurrentIndex(i))
-            self.nav.addButton(b, i)
-            v.addWidget(b)
-        self.nav.button(0).setChecked(True)
-        v.addStretch(1)
-        self.pause_btn = QPushButton("⏸     Pausar tudo", objectName="nav")
-        self.pause_btn.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        self.pause_btn.clicked.connect(self.toggle_pause)
-        v.addWidget(self.pause_btn)
-        ver = QLabel(f"v{APP_VERSION} • leve • animado", objectName="muted", alignment=Qt.AlignCenter)
-        ver.hide()
-        bar.extras.append(ver)
-        v.addWidget(ver)
-        self.sidebar = bar
-        host = SidebarHost(bar)
-        return host
+        idx = self.pages.currentIndex()
+        g = self.gallery
+        thumbs_ready = tuple(sorted(w for w in g.entries if g._thumb_file(w).exists()))
+        favs = tuple(self.config.data["favorites"])
+        base = (thumbs_ready, favs, self.config.data["theme"]) if not force else object()
+        if idx == 0:
+            newest = sorted(g.entries, key=lambda w: g.entries[w].get("added", ""), reverse=True)
+            hero = [(str(g._thumb_file(w)), g.entries[w].get("title", w), f"g:{w}") for w in newest
+                    if g._thumb_file(w).exists()][:8]
+            if not hero:
+                hero = [(str(thumb_path(pth)), Path(pth).stem, pth) for pth in self.config.data["library"]
+                        if thumb_path(pth).exists()][:8]
+            self.hero.set_items(hero)
+            if hero:
+                self.sidebar.promo.set_image(hero[-1][0])
+            cats = self._categories()
+            self.home_cats.set_cards((base, "c", tuple(cats)), lambda: self._category_cards(cats[:6]),
+                                     "As categorias aparecem quando houver wallpapers na galeria.")
+            self.home_feat.set_cards((base, "f", tuple(newest[:4])), lambda: self._gallery_cards(newest[:4]),
+                                     "Nenhum wallpaper publicado ainda.")
+            lib = list(self.config.data["library"])[:8]
+            self.home_lib.set_cards((base, "l", tuple(lib), tuple(thumb_path(x).exists() for x in lib)),
+                                    lambda: self._library_cards(lib),
+                                    "Sua biblioteca está vazia — baixe algo da galeria.")
+            paused = self.manager.manual_pause
+            self.pause_btn.icon_name = "play" if paused else "pause"
+            self.pause_btn.update()
+        elif idx == 2:
+            cats = self._categories()
+            self.cat_grid.set_cards((base, tuple(cats)), lambda: self._category_cards(cats),
+                                    "Nenhuma categoria ainda.")
+        elif idx == 3:
+            gal = [k[2:] for k in favs if k.startswith("g:")]
+            lib = [k for k in favs if not k.startswith("g:") and Path(k).exists()]
+            self.fav_grid.set_cards((base, favs), lambda: self._gallery_cards(gal) + self._library_cards(lib),
+                                    "Nenhum favorito ainda.")
 
     # ---------- library ----------
     def _build_library(self) -> QWidget:
@@ -2585,7 +2577,7 @@ class MainWindow(QMainWindow):
         target = None if self.config.data["clone_mode"] else self.mon_selected
         idx = self.target.findData(target)
         self.target.setCurrentIndex(max(idx, 0))
-        self.go(2)
+        self.go(4)
         self.statusBar().showMessage("Escolha um wallpaper e clique em Aplicar.", 5000)
 
     def remove_selected_monitor(self) -> None:
@@ -2604,6 +2596,9 @@ class MainWindow(QMainWindow):
     def apply_theme(self, name: str = None) -> None:
         name = name or self.config.data["theme"]
         QApplication.instance().setStyleSheet(themed_style(name, self.config.data["transparency"]))
+        v3.set_accent(theme_colors(name)[0])
+        for w in self.findChildren(QWidget):
+            w.update()
         if hasattr(self, "arrange"):
             self.arrange.set_accent(theme_colors(name)[0])
 
@@ -2687,13 +2682,10 @@ class MainWindow(QMainWindow):
         self.fit.currentIndexChanged.connect(lambda _: self.set_opt("fit_mode", self.fit.currentData(), True))
         form.addRow("Ajuste", self.fit)
 
-        self.theme_box = QComboBox()
-        for key, (label, _c) in THEMES.items():
-            self.theme_box.addItem(label, key)
-        self.theme_box.setCurrentIndex(max(self.theme_box.findData(d["theme"]), 0))
-        self.theme_box.currentIndexChanged.connect(
-            lambda _: (self.set_opt("theme", self.theme_box.currentData()), self.apply_theme()))
-        form.addRow("Tema", self.theme_box)
+        self.theme_box = v3.Swatches([(k, lbl, c) for k, (lbl, c) in ACCENTS.items()],
+                                     d["theme"] if d["theme"] in ACCENTS else "vermelho")
+        self.theme_box.picked.connect(lambda key: (self.set_opt("theme", key), self.apply_theme()))
+        form.addRow("Cor do app", self.theme_box)
 
         snd = QCheckBox("Sons da interface", checked=d["ui_sounds"])
         snd.toggled.connect(lambda c: self.set_opt("ui_sounds", c))
@@ -2862,7 +2854,10 @@ class MainWindow(QMainWindow):
     def refresh_tray(self) -> None:
         paused = self.manager.manual_pause
         self.t_pause.setText("Retomar" if paused else "Pausar")
-        self.pause_btn.setText("▶     Retomar" if paused else "⏸     Pausar tudo")
+        if hasattr(self, "pause_btn"):
+            self.pause_btn.icon_name = "play" if paused else "pause"
+            self.pause_btn.setToolTip("Retomar wallpapers" if paused else "Pausar wallpapers")
+            self.pause_btn.update()
         self.t_mute.setText("Ativar som" if self.config.data["muted"] else "Silenciar")
 
     def toggle_pause(self) -> None:

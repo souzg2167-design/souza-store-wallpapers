@@ -100,7 +100,7 @@ def media_size(path: Path):
         return None
 
 
-def add(paths, title, data) -> int:
+def add(paths, title, data, category=None) -> int:
     WALL_DIR.mkdir(exist_ok=True)
     THUMB_DIR.mkdir(exist_ok=True)
     known = {w["sha256"]: w for w in data["wallpapers"]}
@@ -137,6 +137,8 @@ def add(paths, title, data) -> int:
                  "file": f"wallpapers/{dest.name}", "thumb": f"thumbs/{thumb.name}",
                  "size": size, "sha256": digest,
                  "added": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+        if category:
+            entry["category"] = category
         if dims:
             entry["width"], entry["height"] = dims
             entry["orientation"] = "portrait" if dims[1] > dims[0] else "landscape"
@@ -175,6 +177,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("files", nargs="*", help="videos/imagens para adicionar")
     ap.add_argument("--title", help="titulo (so quando adiciona um arquivo)")
+    ap.add_argument("--category", help="categoria (Anime, Games, Carros, Natureza, Abstrato, Minimalista, Cidades, Outros)")
     ap.add_argument("--remove", metavar="ID", help="remove um wallpaper pelo id")
     ap.add_argument("--check", action="store_true", help="confere se todos os arquivos do catalogo existem")
     ap.add_argument("-v", "--verbose", action="store_true")
@@ -187,7 +190,7 @@ def main() -> int:
     if a.remove:
         changed = remove(a.remove, data)
     if a.files:
-        changed = add(a.files, a.title, data) > 0 or changed
+        changed = add(a.files, a.title, data, a.category) > 0 or changed
     if changed or not CATALOG.exists():
         save_catalog(data)
         log.info("catalog.json atualizado. Agora: git add -A && git commit && git push")

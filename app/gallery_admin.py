@@ -149,7 +149,7 @@ class GalleryPublisher(QObject):
             code, f"Falha na comunicação com o GitHub (HTTP {code}).")
 
     # 1) le o catalogo atual (com o sha, exigido para atualizar)
-    def publish(self, files: list, thumbs: dict) -> None:
+    def publish(self, files: list, thumbs: dict, categories: dict | None = None) -> None:
         """files: caminhos locais; thumbs: caminho -> miniatura jpg/png ja gerada (pode faltar)."""
         if self.busy:
             self.finished.emit(False, "Já existe um envio em andamento.")
@@ -159,6 +159,7 @@ class GalleryPublisher(QObject):
             return
         self.busy = True
         self.pending_files, self.pending_thumbs, self.added = list(files), dict(thumbs), []
+        self.pending_cats = dict(categories or {})
         self.status.emit("Lendo a galeria atual...")
         reply = self.net.get(self._req(self._api("catalog.json") + f"?ref={self.branch}"))
         reply.finished.connect(lambda: self._on_catalog(reply))
@@ -208,6 +209,8 @@ class GalleryPublisher(QObject):
             entry = {"id": wid, "title": p.stem.replace("_", " ").replace("-", " ").strip(),
                      "kind": kind_for(ext), "file": f"wallpapers/{wid}{ext}",
                      "thumb": f"thumbs/{wid}.jpg", "size": size, "sha256": digest, "added": now_iso()}
+            if self.pending_cats.get(f):
+                entry["category"] = self.pending_cats[f]
             self.jobs.append((str(p), entry["file"], entry))
             thumb = self.pending_thumbs.get(f)
             if thumb and Path(thumb).is_file():
