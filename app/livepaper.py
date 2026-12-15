@@ -31,7 +31,7 @@ except ImportError:  # sem o modulo: cai no caminho por CPU (mais pesado, mas fu
 from PySide6.QtNetwork import (QLocalServer, QLocalSocket, QNetworkAccessManager,
                                QNetworkReply, QNetworkRequest)
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox,
-                               QDialog, QFileDialog, QInputDialog, QFormLayout, QFrame,
+                               QDialog, QFileDialog, QFormLayout, QFrame,
                                QHBoxLayout, QLabel, QLineEdit, QListView,
                                QListWidget, QListWidgetItem, QMainWindow, QMenu,
                                QMessageBox, QPlainTextEdit, QProgressBar, QProgressDialog, QScrollArea, QPushButton, QSlider,
@@ -41,7 +41,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox,
 from license import LicenseError, LicenseInfo, Licensing
 from gallery_admin import AdminStore, GalleryPublisher
 import ui_v3 as v3
-from splash import LockScreen, cloud_thumbs
+from enhance import EnhancePage
 from monitor_setup import PORTRAIT, IdentifyOverlay, SetupDialog, normalize_layout
 
 import importlib.util
@@ -60,7 +60,7 @@ def load_web() -> bool:
     return QWebEngineView is not None
 
 APP_NAME = "SouzaPaper"
-APP_VERSION = "3.1.0"
+APP_VERSION = "3.2.0"
 SERVER_NAME = "SouzaPaper-singleton"
 APP_DIR = Path(os.environ.get("APPDATA", Path.home())) / APP_NAME
 THUMB_DIR = APP_DIR / "thumbs"
@@ -70,6 +70,7 @@ ICON_PATH = Path(__file__).with_name("icon.ico")
 ASSETS = Path(__file__).with_name("assets")
 BUNDLED_DIR = Path(__file__).with_name("wallpapers")
 GALLERY_DIR = APP_DIR / "galeria"
+ENHANCED_DIR = APP_DIR / "melhorados"
 GALLERY_CACHE = APP_DIR / "galeria_v2.json"
 GALLERY_OWNER = "souzg2167-design"
 GALLERY_REPO = "souza-store-wallpapers"
@@ -90,7 +91,7 @@ DEFAULT_CONFIG = {"library": [], "assignments": {}, "volume": 50, "muted": True,
                   "start_minimized": False, "minimize_to_tray": True, "bundled_seen": [], "transparency": True,
                   "pause_on_maximized": True, "pause_on_battery": True, "setup_done": False,
                   "monitor_layout": {}, "setup_devices": [], "gallery_seen": [],
-                  "theme": "vermelho", "favorites": [], "lock_screen": True, "ui_sounds": True, "ui_sound_volume": 45, "monitor_order": [], "clone_mode": False}
+                  "theme": "vermelho", "favorites": [], "ui_sounds": True, "ui_sound_volume": 45, "monitor_order": [], "clone_mode": False}
 SHELL_CLASSES = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"}
 LICENSE_RECHECK_MS = 6 * 3600 * 1000
 
@@ -1536,23 +1537,6 @@ class GalleryPage(QWidget):
         self.add_dir_btn.clicked.connect(self.publish_folder)
         top.addWidget(self.add_dir_btn)
         v.addLayout(top)
-        chips = QHBoxLayout()
-        chips.setSpacing(8)
-        self.cat_btns = {}
-        self.category = ""
-        for name in ["Todos"] + v3.CATEGORIES:
-            b = QPushButton(name, checkable=True)
-            b.setCursor(Qt.PointingHandCursor)
-            b.setStyleSheet("QPushButton { background: transparent; border: 1px solid transparent; border-radius: 10px;"
-                            " padding: 7px 14px; color: #8B8D98; font-weight: 600; }"
-                            "QPushButton:hover { color: #EDEDF0; }"
-                            "QPushButton:checked { color: #EDEDF0; background: #1B1B21; border-color: rgba(255,255,255,0.08); }")
-            b.clicked.connect(lambda _=False, n=name: self.set_category("" if n == "Todos" else n))
-            chips.addWidget(b)
-            self.cat_btns[name] = b
-        self.cat_btns["Todos"].setChecked(True)
-        chips.addStretch(1)
-        v.addLayout(chips)
         self.status = QLabel("Wallpapers novos aparecem aqui assim que forem lançados.", objectName="muted")
         self.status.setWordWrap(True)
         v.addWidget(self.status)
@@ -1641,18 +1625,6 @@ class GalleryPage(QWidget):
         files = [str(Path(f).resolve()) for f in files if kind_of(f) in ("video", "image")]
         if not files:
             return
-        cats = ["Automático (nome da pasta)"] + v3.CATEGORIES
-        cat, ok = QInputDialog.getItem(self, APP_NAME, f"Categoria de {len(files)} wallpaper(s):", cats, 0, False)
-        if not ok:
-            return
-        self.pending_cats = {}
-        for f in files:
-            if cat == cats[0]:
-                parent = Path(f).parent.name.strip().lower()
-                match = next((c for c in v3.CATEGORIES if c.lower() == parent or c.lower().rstrip("s") == parent.rstrip("s")), "")
-                self.pending_cats[f] = match or "Outros"
-            else:
-                self.pending_cats[f] = cat
         self.pending = files
         self._waiting = set(files)
         self.add_btn.setEnabled(False)
@@ -1673,7 +1645,7 @@ class GalleryPage(QWidget):
                   if kind_of(f) == "video" and thumb_path(f).exists()}
         self.progress.setMaximum(0)
         self.progress.show()
-        self.publisher.publish(self.pending, thumbs, self.pending_cats)
+        self.publisher.publish(self.pending, thumbs)
 
     def _on_publish_progress(self, sent: int, total: int) -> None:
         self.progress.show()
@@ -1862,19 +1834,12 @@ class GalleryPage(QWidget):
             title = self.entries[wid].get("title", wid)
             item.setText(("✓ " if self.local_path(wid).exists() else "") + title)
 
-    def set_category(self, name: str) -> None:
-        self.category = name
-        for n, b in self.cat_btns.items():
-            b.setChecked(n == (name or "Todos"))
-        self.filter_items(self.search.text())
-
     def filter_items(self, text: str) -> None:
         t = text.lower().strip()
         for wid, item in self.items.items():
             w = self.entries[wid]
             hay = f"{wid} {w.get('title', '')} {w.get('category', '')}".lower()
-            cat_ok = not self.category or (w.get("category") or "Outros") == self.category
-            item.setHidden(not cat_ok or (bool(t) and t not in hay))
+            item.setHidden(bool(t) and t not in hay)
 
     def update_detail(self) -> None:
         item = self.grid.currentItem()
@@ -2029,8 +1994,8 @@ class MainWindow(QMainWindow):
         h.setContentsMargins(0, 0, 0, 0)
         h.setSpacing(0)
         self.sidebar = v3.Sidebar(QPixmap(str(ASSETS / "logo.png")),
-                                  [("home", "Início"), ("explore", "Explorar"), ("grid", "Categorias"),
-                                   ("heart", "Favoritos"), ("download", "Downloads"), ("monitor", "Monitores"),
+                                  [("home", "Início"), ("explore", "Explorar"), ("heart", "Favoritos"),
+                                   ("download", "Downloads"), ("sparkle", "Melhorar"), ("monitor", "Monitores"),
                                    ("gear", "Configurações")], self.show_about)
         self.sidebar.navigate.connect(lambda i: self.pages.setCurrentIndex(i))
         h.addWidget(self.sidebar)
@@ -2038,9 +2003,10 @@ class MainWindow(QMainWindow):
         self.gallery = GalleryPage(self)
         self.pages.addWidget(self._build_home())        # 0
         self.pages.addWidget(self.gallery)               # 1
-        self.pages.addWidget(self._build_categories())   # 2
-        self.pages.addWidget(self._build_favorites())    # 3
-        self.pages.addWidget(self._build_library())      # 4
+        self.pages.addWidget(self._build_favorites())    # 2
+        self.pages.addWidget(self._build_library())      # 3
+        self.enhance = EnhancePage(self, APP_DIR, ENHANCED_DIR)
+        self.pages.addWidget(self.enhance)               # 4
         self.pages.addWidget(self._build_monitors())     # 5
         self.pages.addWidget(self._build_settings())     # 6
         h.addWidget(self.pages, 1)
@@ -2140,7 +2106,7 @@ class MainWindow(QMainWindow):
         self.pause_btn.clicked.connect(lambda: (self.toggle_pause(), self.refresh_home()))
         top.addWidget(self.pause_btn)
         fav = v3.IconButton("heart", "Favoritos")
-        fav.clicked.connect(lambda: self.go(3))
+        fav.clicked.connect(lambda: self.go(2))
         top.addWidget(fav)
         cfg = v3.IconButton("gear", "Configurações")
         cfg.clicked.connect(lambda: self.go(6))
@@ -2154,30 +2120,16 @@ class MainWindow(QMainWindow):
         self.hero.explore.connect(lambda: self.go(1))
         self.hero.apply_item.connect(self.apply_featured)
         v.addWidget(self.hero)
-        h1 = v3.SectionHeader("Categorias")
-        h1.more.connect(lambda: self.go(2))
-        v.addWidget(h1)
-        self.home_cats = v3.CardRow(6)
-        v.addWidget(self.home_cats)
         h2 = v3.SectionHeader("Em destaque")
         h2.more.connect(lambda: self.go(1))
         v.addWidget(h2)
         self.home_feat = v3.CardRow(4)
         v.addWidget(self.home_feat)
         h3 = v3.SectionHeader("Sua biblioteca", "Ver tudo")
-        h3.more.connect(lambda: self.go(4))
+        h3.more.connect(lambda: self.go(3))
         v.addWidget(h3)
         self.home_lib = v3.CardRow(4)
         v.addWidget(self.home_lib)
-        v.addStretch(1)
-        return page
-
-    def _build_categories(self) -> QWidget:
-        page, v = self._scroll_page()
-        v.addWidget(QLabel("Categorias", objectName="h1"))
-        v.addWidget(QLabel("Escolha uma categoria para ver os wallpapers dela na galeria.", objectName="muted"))
-        self.cat_grid = v3.CardRow(4)
-        v.addWidget(self.cat_grid)
         v.addStretch(1)
         return page
 
@@ -2201,7 +2153,7 @@ class MainWindow(QMainWindow):
             tf = self.gallery._thumb_file(wid)
             badge = "4K" if int(w.get("width") or 0) >= 3800 else {"video": "VÍDEO", "gif": "GIF"}.get(w.get("kind"), "")
             c = v3.WallCard(f"g:{wid}", w.get("title", wid), tf if tf.exists() else None, badge,
-                            f"g:{wid}" in favs, w.get("category", "") if sub else "")
+                            f"g:{wid}" in favs)
             c.activated.connect(self.apply_featured)
             c.favorite.connect(self.toggle_favorite)
             out.append(c)
@@ -2219,30 +2171,6 @@ class MainWindow(QMainWindow):
             c.favorite.connect(self.toggle_favorite)
             out.append(c)
         return out
-
-    def _categories(self) -> list:
-        counts = {}
-        thumb = {}
-        for wid, w in self.gallery.entries.items():
-            cat = w.get("category") or "Outros"
-            counts[cat] = counts.get(cat, 0) + 1
-            tf = self.gallery._thumb_file(wid)
-            if cat not in thumb and tf.exists():
-                thumb[cat] = tf
-        order = [c for c in v3.CATEGORIES if c in counts] + sorted(c for c in counts if c not in v3.CATEGORIES)
-        return [(c, counts[c], thumb.get(c)) for c in order]
-
-    def _category_cards(self, cats: list) -> list:
-        out = []
-        for name, n, tf in cats:
-            c = v3.CategoryCard(name, n, tf)
-            c.activated.connect(lambda key: self.open_category(key[4:]))
-            out.append(c)
-        return out
-
-    def open_category(self, name: str) -> None:
-        self.gallery.set_category(name)
-        self.go(1)
 
     def toggle_favorite(self, key: str) -> None:
         favs = self.config.data["favorites"]
@@ -2267,7 +2195,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Aplicado: {Path(key).name}", 4000)
 
     def refresh_home(self, force: bool = False) -> None:
-        if not hasattr(self, "home_cats") or not self.isVisible():
+        if not hasattr(self, "home_feat") or not self.isVisible():
             return
         idx = self.pages.currentIndex()
         g = self.gallery
@@ -2284,9 +2212,6 @@ class MainWindow(QMainWindow):
             self.hero.set_items(hero)
             if hero:
                 self.sidebar.promo.set_image(hero[-1][0])
-            cats = self._categories()
-            self.home_cats.set_cards((base, "c", tuple(cats)), lambda: self._category_cards(cats[:6]),
-                                     "As categorias aparecem quando houver wallpapers na galeria.")
             self.home_feat.set_cards((base, "f", tuple(newest[:4])), lambda: self._gallery_cards(newest[:4]),
                                      "Nenhum wallpaper publicado ainda.")
             lib = list(self.config.data["library"])[:8]
@@ -2296,10 +2221,6 @@ class MainWindow(QMainWindow):
             paused = self.manager.manual_pause
             self.pause_btn.set_icon("play" if paused else "pause")
         elif idx == 2:
-            cats = self._categories()
-            self.cat_grid.set_cards((base, tuple(cats)), lambda: self._category_cards(cats),
-                                    "Nenhuma categoria ainda.")
-        elif idx == 3:
             gal = [k[2:] for k in favs if k.startswith("g:")]
             lib = [k for k in favs if not k.startswith("g:") and Path(k).exists()]
             self.fav_grid.set_cards((base, favs), lambda: self._gallery_cards(gal) + self._library_cards(lib),
@@ -2579,7 +2500,7 @@ class MainWindow(QMainWindow):
         target = None if self.config.data["clone_mode"] else self.mon_selected
         idx = self.target.findData(target)
         self.target.setCurrentIndex(max(idx, 0))
-        self.go(4)
+        self.go(3)
         self.statusBar().showMessage("Escolha um wallpaper e clique em Aplicar.", 5000)
 
     def remove_selected_monitor(self) -> None:
@@ -2688,10 +2609,6 @@ class MainWindow(QMainWindow):
                                      d["theme"] if d["theme"] in ACCENTS else "vermelho")
         self.theme_box.picked.connect(lambda key: (self.set_opt("theme", key), self.apply_theme()))
         form.addRow("Cor do app", self.theme_box)
-
-        lockcb = QCheckBox("Mostrar a tela de entrada (START) ao abrir", checked=d["lock_screen"])
-        lockcb.toggled.connect(lambda c: self.set_opt("lock_screen", c))
-        form.addRow("Entrada", lockcb)
 
         snd = QCheckBox("Sons da interface", checked=d["ui_sounds"])
         snd.toggled.connect(lambda c: self.set_opt("ui_sounds", c))
@@ -2980,24 +2897,7 @@ def main() -> int:
             window.show()
             QTimer.singleShot(150, window.run_setup)  # primeira vez ou monitores mudaram
 
-        if config.data["lock_screen"]:
-            lock = LockScreen(QPixmap(str(ASSETS / "logo.png")), lambda: window.sounds.play("start"))
-            v3.set_accent(theme_colors(config.data["theme"])[0])
-
-            def feed():  # os wallpapers da nuvem vao chegando conforme a galeria baixa as miniaturas
-                imgs = cloud_thumbs(THUMB_DIR)
-                if len(imgs) < 6:
-                    imgs += [thumb_path(x) for x in config.data["library"] if thumb_path(x).exists()]
-                lock.set_images(imgs)
-            feed()
-            feeder = QTimer(lock, interval=1500)
-            feeder.timeout.connect(feed)
-            feeder.start()
-            lock.started.connect(open_main)
-            window.lock_screen = lock
-            lock.showFullScreen()
-        else:
-            open_main()
+        open_main()
     else:
         window.setup_pending = True
     try:

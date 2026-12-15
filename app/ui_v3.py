@@ -266,6 +266,16 @@ def draw_icon(p: QPainter, name: str, r: QRectF, color: QColor, width: float = 1
         path.lineTo(16, 20.5)
         path.moveTo(12, 16.5)
         path.lineTo(12, 20.5)
+    elif name == "sparkle":
+        path.moveTo(12, 3)
+        path.quadTo(13, 11, 21, 12)
+        path.quadTo(13, 13, 12, 21)
+        path.quadTo(11, 13, 3, 12)
+        path.quadTo(11, 11, 12, 3)
+        path.moveTo(19, 3.5)
+        path.lineTo(19, 7.5)
+        path.moveTo(17, 5.5)
+        path.lineTo(21, 5.5)
     elif name == "gear":
         path.addEllipse(QPointF(12, 12), 3.2, 3.2)
         path.addEllipse(QPointF(12, 12), 8, 8)
