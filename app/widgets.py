@@ -22,7 +22,7 @@ import urllib.request
 from datetime import datetime
 
 from PySide6.QtCore import QObject, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QGuiApplication, QLinearGradient, QPainter, QPainterPath,
+from PySide6.QtGui import (QColor, QFont, QIcon, QFontMetricsF, QGuiApplication, QLinearGradient, QPainter, QPainterPath,
                            QPen, QPixmap, QRegion)
 from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
                                QScrollArea, QSlider, QVBoxLayout, QWidget)
@@ -44,6 +44,8 @@ KINDS = {  # tipo: (nome, descricao, tamanho base em px num monitor 1920 de larg
     "weather": ("Clima", "Cidade e temperatura (Open-Meteo)", (230, 70)),
     "system":  ("Sistema", "Uso de CPU e memória RAM", (260, 120)),
     "recycle": ("Lixeira", "Arquivos e tamanho, clique para esvaziar", (170, 70)),
+    "calendar": ("Calendário", "Mês atual com o dia de hoje marcado", (250, 230)),
+    "note":    ("Nota", "Um lembrete fixo na tela (texto abaixo)", (300, 130)),
 }
 
 # estilos prontos (arte original): posicoes em fracao do monitor (centro do widget) e escala
@@ -56,6 +58,10 @@ STYLES = {
         "viz": (0.5, 0.56, 1.0)}),
     "neon": ("Neon HUD", "Relógio digital e anéis de sistema", "#7CF7FF", "#FF2BD6", "bold", {
         "clock": (0.5, 0.33, 0.9), "system": (0.5, 0.56, 1.1), "weather": (0.82, 0.12, 0.9)}),
+    "glass": ("Glass Tiles", "Calendário, nota e relógio em vidro", "#FFFFFF", "#FFC83D", "bold", {
+        "calendar": (0.80, 0.30, 1.0), "note": (0.80, 0.56, 1.0), "clock": (0.30, 0.25, 0.7)}),
+    "wide": ("Wide Minimal", "Dia em fonte larga, bem espaçado", "#FFFFFF", "#FFFFFF", "wide", {
+        "day": (0.5, 0.26, 1.0), "weather": (0.5, 0.45, 0.9)}),
     "corner": ("Clean Corner", "Discreto no canto da tela", "#FFFFFF", "#4C82FF", "thin", {
         "clock": (0.84, 0.14, 0.55), "weather": (0.84, 0.26, 0.85), "recycle": (0.84, 0.34, 0.85),
         "media": (0.84, 0.86, 0.8)}),
@@ -63,7 +69,7 @@ STYLES = {
 
 
 def default_config() -> dict:
-    return {"enabled": False, "style": "minimal", "monitor": "", "city": "São Paulo",
+    return {"enabled": False, "style": "minimal", "monitor": "", "city": "São Paulo", "note": "Beber água e alongar",
             "color": "", "accent": "", "font": "", "opacity": 90, "items": {}}
 
 
@@ -94,6 +100,7 @@ class WidgetData(QObject):
         self.weather = None   # (cidade, temp, codigo)
         self.media = None     # {"title","artist","pos","dur","playing"}
         self.bars = [0.0] * 48
+        self.note = ""
         self.city = ""
         self.need_viz = False
         self._lock = threading.Lock()
@@ -320,7 +327,12 @@ class WidgetData(QObject):
 def _font(family_style: str, px: float, weight: int = 300, spacing: float = 0) -> QFont:
     f = QFont("Bahnschrift" if family_style == "thin" else "Manrope")
     f.setStyleStrategy(QFont.PreferAntialias)
-    if family_style == "thin":
+    if family_style == "wide":  # larga e geometrica (Michroma, licenca OFL)
+        f.setFamilies(["Michroma", "Bahnschrift", "Manrope"])
+        f.setWeight(QFont.Normal)
+        px *= 0.78
+        spacing *= 0.8
+    elif family_style == "thin":
         f.setFamilies(["Bahnschrift", "Segoe UI", "Manrope"])
         f.setWeight(QFont.Weight(weight))
     else:
@@ -469,6 +481,47 @@ def paint_widget(p: QPainter, kind: str, rect: QRectF, d: WidgetData, color: QCo
             p.drawArc(QRectF(c.x() - r, c.y() - r, 2 * r, 2 * r), 90 * 16, int(-360 * 16 * val / 100))
             _text(p, QRectF(c.x() - r, c.y() - 14 * k, 2 * r, 22 * k), ctr, f"{val:.0f}%", _font(font, 18 * k, 700), color)
             _text(p, QRectF(c.x() - r, c.y() + 6 * k, 2 * r, 18 * k), ctr, label, _font(font, 11 * k, 600, 2 * k), color)
+    elif kind == "calendar":
+        _glass(p, rect, k)
+        import calendar as _cal
+        pad = 14 * k
+        _text(p, QRectF(rect.x() + pad, rect.y() + 8 * k, rect.width() - 2 * pad, 26 * k),
+              Qt.AlignLeft | Qt.AlignVCenter, f"{MESES[now.month - 1].capitalize()} {now.year}",
+              _font(font, 15 * k, 700), color)
+        cw = (rect.width() - 2 * pad) / 7
+        top = rect.y() + 38 * k
+        f = _font(font, 11 * k, 600)
+        for i, dname in enumerate("STQQSSD"):
+            _text(p, QRectF(rect.x() + pad + i * cw, top, cw, 18 * k), ctr, dname, f,
+                  QColor(color.red(), color.green(), color.blue(), 150))
+        weeks = _cal.Calendar(0).monthdayscalendar(now.year, now.month)
+        rh = (rect.bottom() - top - 24 * k) / max(1, len(weeks))
+        for wi, wk in enumerate(weeks):
+            for di, day in enumerate(wk):
+                if not day:
+                    continue
+                cell = QRectF(rect.x() + pad + di * cw, top + 22 * k + wi * rh, cw, rh)
+                if day == now.day:
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(accent)
+                    rr = min(cw, rh) * 0.42
+                    p.drawEllipse(cell.center(), rr, rr)
+                _text(p, cell, ctr, str(day), f, QColor("#111111") if day == now.day and accent.lightness() > 150
+                      else color)
+    elif kind == "note":
+        _glass(p, rect, k)
+        head = QRectF(rect.x(), rect.y(), rect.width(), 34 * k)
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(rect), 16 * k, 16 * k)
+        p.save()
+        p.setClipPath(path)
+        p.fillRect(head, accent)
+        p.restore()
+        _text(p, head.adjusted(14 * k, 0, 0, 0), Qt.AlignLeft | Qt.AlignVCenter, "Nota",
+              _font("bold", 13 * k, 800), QColor("#111111") if accent.lightness() > 150 else QColor("#FFFFFF"))
+        _text(p, QRectF(rect.x() + 14 * k, head.bottom() + 8 * k, rect.width() - 28 * k, rect.height() - 50 * k),
+              Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap, d.note or "Escreva sua nota na aba Personalizar",
+              _font(font, 14 * k, 500), color)
     elif kind == "recycle":
         size = d.bin_bytes
         txt = f"{size / 1024 ** 3:.1f} GB" if size > 1024 ** 3 else f"{size / 1024 ** 2:.0f} MB"
@@ -484,6 +537,15 @@ def paint_widget(p: QPainter, kind: str, rect: QRectF, d: WidgetData, color: QCo
         p.drawLine(QPointF(bx.center().x() - 4 * k, bx.top()), QPointF(bx.center().x() + 4 * k, bx.top()))
         if hot is not None:
             hot["recycle"] = QRectF(rect)
+
+
+def _glass(p: QPainter, rect: QRectF, k: float) -> None:
+    """Cartao de vidro (fundo translucido com borda clara)."""
+    p.save()
+    p.setPen(QPen(QColor(255, 255, 255, 70), max(1.0, 1.2 * k)))
+    p.setBrush(QColor(255, 255, 255, 46))
+    p.drawRoundedRect(rect, 16 * k, 16 * k)
+    p.restore()
 
 
 def widget_rects(cfg: dict, w: float, h: float) -> dict:
@@ -745,8 +807,36 @@ class PersonalizePage(QWidget):
         self._save_timer = QTimer(self, singleShot=True, interval=500)
         self._save_timer.timeout.connect(self.main.config.save)
 
-        root = QHBoxLayout(self)
-        root.setContentsMargins(24, 20, 24, 16)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(24, 16, 24, 16)
+        outer.setSpacing(12)
+        tabs = QHBoxLayout()
+        tabs.setSpacing(6)
+        ttl = QLabel("Personalizar", objectName="h1")
+        tabs.addWidget(ttl)
+        tabs.addSpacing(14)
+        from PySide6.QtWidgets import QStackedWidget
+        self.sub = QStackedWidget()
+        tgrp = QButtonGroup(self)
+        for i, label in enumerate(("Widgets", "Cursor do mouse")):
+            b = self._chip(label)
+            b.setFixedHeight(38)
+            b.setChecked(i == 0)
+            b.clicked.connect(lambda _c=False, n=i: (self.sub.setCurrentIndex(n), v3.animate_page(self.sub.widget(n))))
+            tgrp.addButton(b)
+            tabs.addWidget(b)
+        tabs.addStretch(1)
+        outer.addLayout(tabs)
+        outer.addWidget(self.sub, 1)
+        wpage = QWidget()
+        self.sub.addWidget(wpage)
+        from cursors import MousePage
+        from pathlib import Path as _P
+        app_dir = getattr(main, "app_dir", None) or _P.home() / "AppData" / "Roaming" / "SouzaPaper"
+        self.mouse = MousePage(main, _P(app_dir) / "cursors")
+        self.sub.addWidget(self.mouse)
+        root = QHBoxLayout(wpage)
+        root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(16)
 
         # ---------- estilos ----------
@@ -760,14 +850,25 @@ class PersonalizePage(QWidget):
         lv.addWidget(t)
         self.style_btns = {}
         grp = QButtonGroup(self)
+        sarea = QScrollArea()
+        sarea.setWidgetResizable(True)
+        sarea.setFrameShape(QFrame.NoFrame)
+        sarea.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        sarea.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
+        sbox = QWidget()
+        sl = QVBoxLayout(sbox)
+        sl.setContentsMargins(0, 0, 4, 0)
+        sl.setSpacing(10)
         for key, st in STYLES.items():
             b = StyleCard(key, st[0], st[1], self.data)
             b.setChecked(cfg["style"] == key)
             b.clicked.connect(lambda _c=False, k=key: self._set_style(k))
             grp.addButton(b)
-            lv.addWidget(b)
+            sl.addWidget(b)
             self.style_btns[key] = b
-        lv.addStretch(1)
+        sl.addStretch(1)
+        sarea.setWidget(sbox)
+        lv.addWidget(sarea, 1)
         root.addWidget(left)
 
         # ---------- previa ----------
@@ -792,7 +893,7 @@ class PersonalizePage(QWidget):
         opts.setSpacing(6)
         self.font_btns = []
         fgrp = QButtonGroup(self)
-        for key, label in (("thin", "Fonte fina"), ("bold", "Fonte forte")):
+        for key, label in (("thin", "Fina"), ("bold", "Forte"), ("wide", "Larga")):
             b = self._chip(label)
             b.clicked.connect(lambda _c=False, k=key: self._set("font", k))
             fgrp.addButton(b)
@@ -870,24 +971,38 @@ class PersonalizePage(QWidget):
         self.city.setFixedHeight(40)
         self.city.editingFinished.connect(self._city_done)
         ch.addWidget(self.city)
+        nl = QLabel("Texto da nota")
+        nl.setStyleSheet("font-size: 14px; font-weight: 600; background: transparent;")
+        ch.addSpacing(6)
+        ch.addWidget(nl)
+        self.note = QLineEdit(cfg.get("note", ""), placeholderText="Ex.: Treino às 19h")
+        self.note.setFixedHeight(40)
+        self.note.textChanged.connect(self._note_changed)
+        ch.addWidget(self.note)
         bv.addWidget(city_row)
         bv.addStretch(1)
         area.setWidget(box)
         rv.addWidget(area, 1)
-        en = QHBoxLayout()
-        en.setContentsMargins(0, 10, 0, 0)
-        el = QLabel("Mostrar na área de trabalho")
-        el.setStyleSheet("font-size: 14px; font-weight: 700; background: transparent;")
-        en.addWidget(el, 1)
-        self.enabled = v3.Toggle(bool(cfg["enabled"]))
-        self.enabled.toggled.connect(self._set_enabled)
-        en.addWidget(self.enabled)
-        rv.addLayout(en)
+        rv.addSpacing(10)
+        self.apply_btn = QPushButton("  Aplicar na área de trabalho", objectName="primary")
+        self.apply_btn.setIcon(QIcon(v3.icon_pixmap("monitor", "#FFFFFF", 16)))
+        self.apply_btn.setFixedHeight(50)
+        self.apply_btn.setCursor(Qt.PointingHandCursor)
+        self.apply_btn.setStyleSheet("QPushButton#primary { border-radius: 25px; font-size: 14px; }")
+        self.apply_btn.clicked.connect(lambda: self._set_enabled(True))
+        rv.addWidget(self.apply_btn)
+        self.off_btn = QPushButton("Tirar widgets da tela")
+        self.off_btn.setFixedHeight(40)
+        self.off_btn.setCursor(Qt.PointingHandCursor)
+        self.off_btn.clicked.connect(lambda: self._set_enabled(False))
+        rv.addSpacing(6)
+        rv.addWidget(self.off_btn)
         self.status = QLabel("", objectName="muted", wordWrap=True)
         self.status.setStyleSheet("font-size: 11px; background: transparent;")
         rv.addWidget(self.status)
         root.addWidget(right)
 
+        self.data.note = cfg.get("note", "")
         self._sync_controls()
         QTimer.singleShot(300, self._boot)
 
@@ -977,20 +1092,37 @@ class PersonalizePage(QWidget):
         self.cfg["enabled"] = on
         self._save()
         self.apply_overlays()
+        if on:
+            self.main.sounds.play("success")
+
+    def _note_changed(self, text: str) -> None:
+        self.cfg["note"] = text
+        self.data.note = text
+        self._save()
+        self.data.changed.emit()
 
     # ---------- monitores ----------
     def _screens(self) -> list:
         return QGuiApplication.screens()
 
     def _screen_for(self, device: str):
+        """Acha a tela do Qt pelo nome exato e, se nao bater, pela posicao/tamanho do monitor."""
         scr = self._screens()
+        def norm(n):
+            return (n or "").upper().replace("\\\\.\\", "").strip("\\. ")
         for s in scr:
-            if s.name() and device and (s.name() in device or device in s.name()):
+            if device and norm(s.name()) == norm(device):
                 return s
-        mons = self.main.ordered_monitors() if hasattr(self.main, "ordered_monitors") else []
-        for i, m in enumerate(mons):
-            if m["device"] == device and i < len(scr):
-                return scr[i]
+        mons = getattr(self.main.manager, "monitors", []) if hasattr(self.main, "manager") else []
+        m = next((m for m in mons if m["device"] == device), None)
+        if m:
+            def score(s):
+                g, d = s.geometry(), s.devicePixelRatio()
+                size = abs(round(g.width() * d) - m["w"]) + abs(round(g.height() * d) - m["h"])
+                pos = abs(round(g.x() * d) - m["x"]) + abs(round(g.y() * d) - m["y"])
+                prim = 0 if (s is QGuiApplication.primaryScreen()) == bool(m.get("primary")) else 5000
+                return size * 4 + pos + prim
+            return min(scr, key=score)
         return QGuiApplication.primaryScreen()
 
     def refresh_monitors(self) -> None:
@@ -1030,9 +1162,12 @@ class PersonalizePage(QWidget):
             o.show()
             o.relayout()
             self.overlays.append(o)
-            self.status.setText("Widgets na área de trabalho. Clique nos botões da música para controlar.")
+            self.status.setText("Aplicado! Mudanças feitas aqui aparecem na hora na área de trabalho.")
+            self.apply_btn.setText("  Atualizar na área de trabalho")
         else:
-            self.status.setText("")
+            self.status.setText("Widgets fora da tela.")
+            self.apply_btn.setText("  Aplicar na área de trabalho")
+        self.off_btn.setVisible(bool(self.cfg["enabled"]))
         self._refresh_all()
         if not self.cfg["enabled"] and not self.isVisible():
             self.data.stop()
@@ -1041,6 +1176,8 @@ class PersonalizePage(QWidget):
         self.refresh_monitors()
         if self.cfg["enabled"]:
             self.apply_overlays()
+        else:
+            self.off_btn.setVisible(False)
 
     def showEvent(self, e) -> None:
         super().showEvent(e)
