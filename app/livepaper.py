@@ -60,7 +60,7 @@ def load_web() -> bool:
     return QWebEngineView is not None
 
 APP_NAME = "SouzaPaper"
-APP_VERSION = "3.6.0"
+APP_VERSION = "3.6.1"
 SERVER_NAME = "SouzaPaper-singleton"
 APP_DIR = Path(os.environ.get("APPDATA", Path.home())) / APP_NAME
 THUMB_DIR = APP_DIR / "thumbs"
@@ -2628,10 +2628,7 @@ class MainWindow(QMainWindow):
             self.lib_tabs.append(b)
         self.lib_tabs[0].setChecked(True)
         top.addStretch(1)
-        self.search = QLineEdit(placeholderText="Buscar...")
-        self.search.setFixedWidth(240)
-        self.search.textChanged.connect(self.filter_items)
-        top.addWidget(self.search)
+        self.search = QLineEdit()  # sem caixa de busca na biblioteca; mantido para o filtro existente
         for text, fn in (("＋ Arquivos", self.add_files), ("＋ Pasta", self.add_folder), ("Remover", self.remove_selected)):
             b = QPushButton(text)
             b.clicked.connect(fn)
@@ -2642,7 +2639,6 @@ class MainWindow(QMainWindow):
         lib_page = QWidget()
         v = QVBoxLayout(lib_page)
         v.setContentsMargins(0, 8, 0, 0)
-        v.addWidget(BannerLabel(190))
         tipos = "vídeos, GIFs, imagens ou HTML" if HAS_WEB else "vídeos, GIFs ou imagens"
         v.addWidget(QLabel(f"Arraste {tipos} para cá ou use ＋ Arquivos. Dê dois cliques para aplicar.",
                            objectName="muted"))
@@ -2661,20 +2657,25 @@ class MainWindow(QMainWindow):
         self.grid.itemDoubleClicked.connect(lambda *_: self.apply_selected())
         body.addWidget(self.grid, 1)
 
-        card = QFrame(objectName="card")
-        card.setFixedWidth(330)
+        P = v3.PANEL
+        card = QFrame(objectName="detailpanel")
+        card.setFixedWidth(360)
+        card.setStyleSheet("QFrame#detailpanel { background: %s; border-radius: 16px;"
+                           " border: 1px solid rgba(255,255,255,0.05); }"
+                           "QFrame#detailpanel QLabel { background: transparent; border: none; }" % P["bg"])
         cv = QVBoxLayout(card)
-        cv.setContentsMargins(14, 14, 14, 14)
-        self.preview = QLabel(alignment=Qt.AlignCenter)
-        self.preview.setFixedSize(300, 169)
-        self.preview.setStyleSheet("background: transparent;")
+        cv.setContentsMargins(16, 16, 16, 14)
+        cv.setSpacing(8)
+        self.preview = v3.RoundedPreview(186)
         self.d_name = QLabel("Nenhum selecionado")
         self.d_name.setWordWrap(True)
-        self.d_name.setStyleSheet("font-size:17px; font-weight:700;")
-        self.d_info = QLabel("", objectName="muted")
+        self.d_name.setStyleSheet("color: %s; font-size: 20px; font-weight: 700;" % P["text"])
+        self.d_info = QLabel("")
         self.d_info.setWordWrap(True)
+        self.d_info.setStyleSheet("color: %s; font-size: 12px; font-weight: 500;" % P["muted"])
         self.target = QComboBox()
-        self.apply_btn = QPushButton("Aplicar wallpaper", objectName="primary")
+        self.apply_btn = QPushButton("Aplicar wallpaper")
+        v3.style_primary(self.apply_btn)
         self.apply_btn.clicked.connect(self.apply_selected)
         cv.addWidget(self.preview)
         cv.addWidget(self.d_name)
