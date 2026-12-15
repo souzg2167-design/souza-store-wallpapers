@@ -1,7 +1,7 @@
 Unicode true
 !include "MUI2.nsh"
 !define APPNAME "SouzaPaper"
-!define VERSION "3.4.0"
+!define VERSION "3.4.1"
 Name "${APPNAME}"
 OutFile "..\dist\SouzaPaper Setup ${VERSION}.exe"
 InstallDir "$LOCALAPPDATA\Programs\${APPNAME}"
@@ -20,9 +20,11 @@ Section "Install"
   SetOutPath "$INSTDIR"
   RMDir /r "$INSTDIR\_internal"
   File /r "dist\SouzaPaper\*.*"
-  CreateShortcut "$DESKTOP\SouzaPaper.lnk" "$INSTDIR\SouzaPaper.exe"
+  Delete "$DESKTOP\SouzaPaper.lnk"
+  CreateShortcut "$DESKTOP\SouzaPaper.lnk" "$INSTDIR\SouzaPaper.exe" "" "$INSTDIR\SouzaPaper.exe" 0
   CreateDirectory "$SMPROGRAMS\SouzaPaper"
-  CreateShortcut "$SMPROGRAMS\SouzaPaper\SouzaPaper.lnk" "$INSTDIR\SouzaPaper.exe"
+  CreateShortcut "$SMPROGRAMS\SouzaPaper\SouzaPaper.lnk" "$INSTDIR\SouzaPaper.exe" "" "$INSTDIR\SouzaPaper.exe" 0
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
   WriteUninstaller "$INSTDIR\Desinstalar.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\SouzaPaper" "DisplayName" "SouzaPaper"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\SouzaPaper" "DisplayVersion" "${VERSION}"
