@@ -13,13 +13,13 @@ from PySide6.QtGui import (QRadialGradient, QTransform, QColor, QFont, QLinearGr
 from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout,
                                QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
-ACCENT = QColor("#E5484D")
-BG = QColor("#0B0B0E")
-SURFACE = QColor("#141418")
-SURFACE_HI = QColor("#1B1B21")
-LINE = QColor(255, 255, 255, 18)
-TEXT = QColor("#EDEDF0")
-MUTED = QColor("#8B8D98")
+ACCENT = QColor("#4C82FF")
+BG = QColor("#0E1120")
+SURFACE = QColor("#161A2C")
+SURFACE_HI = QColor("#1F2439")
+LINE = QColor(255, 255, 255, 16)
+TEXT = QColor("#EEF1F8")
+MUTED = QColor("#8C93AB")
 
 # ======================= tokens de movimento =======================
 # Equivalente as variaveis CSS: todo valor de animacao do app vem daqui.
@@ -1447,7 +1447,7 @@ class PillNav(QWidget):
         g = QLinearGradient(bar.topLeft(), bar.bottomLeft())
         g.setColorAt(0, QColor(255, 255, 255, 16))
         g.setColorAt(1, QColor(255, 255, 255, 6))
-        p.fillPath(path, QColor(16, 16, 22, 200))
+        p.fillPath(path, QColor(SURFACE))
         p.fillPath(path, g)
         p.setPen(QPen(QColor(255, 255, 255, 26), 1))
         p.drawPath(path)
@@ -1744,8 +1744,8 @@ class SpotlightCard(QWidget):
 # ---------------------------------------------------------------------------
 # Painel de detalhes (aba Explorar)
 # ---------------------------------------------------------------------------
-PANEL = {"bg": "#111114", "card": "#19191F", "btn2": "#202127", "blue": "#3978F6",
-         "text": "#F5F5F7", "muted": "#A1A1AA", "danger": "#EF7777"}
+PANEL = {"bg": "#161A2C", "card": "#1F2439", "btn2": "#1F2439", "blue": "#4C82FF",
+         "text": "#EEF1F8", "muted": "#8C93AB", "danger": "#F08A8A", "ink": "#0E1120", "hover": "#262C45"}
 
 
 def icon_pixmap(name: str, color: str, size: int = 18) -> QPixmap:
@@ -1778,7 +1778,7 @@ class RoundedPreview(QWidget):
         p.setRenderHint(QPainter.SmoothPixmapTransform)
         r = QRectF(self.rect())
         path = QPainterPath()
-        path.addRoundedRect(r, 14, 14)
+        path.addRoundedRect(r, 18, 18)
         p.setClipPath(path)
         p.fillRect(r, QColor(PANEL["card"]))
         if not self.pix.isNull():
@@ -1794,7 +1794,7 @@ class InfoCard(QFrame):
     def __init__(self, label: str) -> None:
         super().__init__()
         self.setObjectName("infocard")
-        self.setStyleSheet("QFrame#infocard { background: %s; border-radius: 12px; }" % PANEL["card"])
+        self.setStyleSheet("QFrame#infocard { background: %s; border-radius: 16px; }" % PANEL["card"])
         v = QVBoxLayout(self)
         v.setContentsMargins(12, 10, 12, 10)
         v.setSpacing(2)
@@ -1817,13 +1817,13 @@ def style_primary(btn: QPushButton) -> None:
     btn.setIcon(icon_pixmap("monitor", "#FFFFFF"))
     btn.setIconSize(QSize(18, 18))
     btn.setCursor(Qt.PointingHandCursor)
-    btn.setMinimumHeight(48)
+    btn.setMinimumHeight(50)
     btn.setStyleSheet(
-        "QPushButton { background: %s; color: #FFFFFF; border: none; border-radius: 12px;"
-        " font-size: 14px; font-weight: 600; padding: 0 16px; }"
-        "QPushButton:hover { background: #4A85F7; }"
-        "QPushButton:pressed { background: #2F6BE6; }"
-        "QPushButton:disabled { background: #26314A; color: rgba(255,255,255,0.45); }" % PANEL["blue"])
+        "QPushButton { background: %s; color: #FFFFFF; border: none; border-radius: 25px;"
+        " font-size: 15px; font-weight: 700; padding: 0 18px; }"
+        "QPushButton:hover { background: #5E8FFF; }"
+        "QPushButton:pressed { background: #3F72EC; }"
+        "QPushButton:disabled { background: #283152; color: rgba(255,255,255,0.45); }" % PANEL["blue"])
 
 
 def style_secondary(btn: QPushButton, icon: str = "") -> None:
@@ -1831,13 +1831,13 @@ def style_secondary(btn: QPushButton, icon: str = "") -> None:
         btn.setIcon(icon_pixmap(icon, PANEL["text"]))
         btn.setIconSize(QSize(17, 17))
     btn.setCursor(Qt.PointingHandCursor)
-    btn.setMinimumHeight(44)
+    btn.setMinimumHeight(46)
     btn.setStyleSheet(
-        "QPushButton { background: %s; color: %s; border: none; border-radius: 12px;"
-        " font-size: 13px; font-weight: 600; padding: 0 16px; }"
-        "QPushButton:hover { background: #27282F; }"
-        "QPushButton:pressed { background: #1C1D22; }"
-        "QPushButton:disabled { color: #5C5C66; }" % (PANEL["btn2"], PANEL["text"]))
+        "QPushButton { background: %s; color: %s; border: none; border-radius: 23px;"
+        " font-size: 14px; font-weight: 600; padding: 0 16px; }"
+        "QPushButton:hover { background: %s; }"
+        "QPushButton:pressed { background: #1A1F33; }"
+        "QPushButton:disabled { color: #5A6180; }" % (PANEL["btn2"], PANEL["text"], PANEL["hover"]))
 
 
 def style_danger_link(btn: QPushButton) -> None:
@@ -1847,3 +1847,88 @@ def style_danger_link(btn: QPushButton) -> None:
         "QPushButton { background: transparent; color: %s; border: none; font-size: 12px; font-weight: 600;"
         " padding: 6px; }"
         "QPushButton:hover { color: #F59B9B; text-decoration: underline; }" % PANEL["danger"])
+
+
+# ---------------------------------------------------------------------------
+# Explorar v4: nomes legiveis, qualidade, palco do monitor
+# ---------------------------------------------------------------------------
+_STOP = {"hd", "fhd", "uhd", "jpg", "png", "jpeg", "webp", "mp4", "com", "www", "wallpaper", "wallpapers", "img",
+         "image", "file", "copy", "final", "the", "by"}
+
+
+def readable_title(title: str) -> str:
+    """Devolve o titulo se for um nome de verdade; '' se for codigo/hash (ex.: 01b73b48f1...)."""
+    import re
+    words = re.findall(r"[A-Za-zÀ-ÿ0-9]+", title or "")
+    good = [w for w in words if w.isalpha() and len(w) >= 3 and w.lower() not in _STOP]
+    if not good:
+        return ""
+    return " ".join(w.capitalize() if w.islower() else w for w in words
+                    if not (w.isdigit() and len(w) >= 3) and w.lower() not in ("com", "www", "moewalls", "hdqwalls"))
+
+
+def quality_label(width) -> str:
+    w = int(width or 0)
+    if w >= 3800:
+        return "4K"
+    if w >= 2500:
+        return "2K"
+    if w >= 1900:
+        return "Full HD"
+    if w >= 1200:
+        return "HD"
+    return ""
+
+
+class MonitorStage(QWidget):
+    """Previa do wallpaper dentro de um monitor desenhado (com base e pe)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.pix = QPixmap()
+        self.portrait = False
+        self.setFixedHeight(214)
+
+    def set_image(self, pix: QPixmap, portrait: bool = False) -> None:
+        self.pix, self.portrait = pix, portrait
+        self.update()
+
+    def paintEvent(self, _e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        r = QRectF(self.rect())
+        bg = QPainterPath()
+        bg.addRoundedRect(r, 22, 22)
+        p.fillPath(bg, QColor(PANEL["ink"]))
+        frame = QColor("#2A3050")
+        avail_h = r.height() - 52
+        if self.portrait:
+            h = avail_h
+            w = h * 9 / 16
+        else:
+            w = min(r.width() - 40, avail_h * 16 / 9)
+            h = w * 9 / 16
+        scr = QRectF(r.center().x() - w / 2, r.top() + 16, w, h)
+        outer = QPainterPath()
+        outer.addRoundedRect(scr.adjusted(-5, -5, 5, 5), 14, 14)
+        p.fillPath(outer, frame)
+        inner = QPainterPath()
+        inner.addRoundedRect(scr, 10, 10)
+        p.save()
+        p.setClipPath(inner)
+        p.fillRect(scr, QColor("#05070D"))
+        if not self.pix.isNull():
+            s = self.pix.size().scaled(scr.size().toSize(), Qt.KeepAspectRatioByExpanding)
+            p.drawPixmap(QRectF(scr.center().x() - s.width() / 2, scr.center().y() - s.height() / 2,
+                                s.width(), s.height()), self.pix, QRectF(self.pix.rect()))
+        else:
+            p.setPen(QColor(MUTED))
+            p.drawText(scr, Qt.AlignCenter, "Escolha um wallpaper")
+        p.restore()
+        neck = QRectF(r.center().x() - 26, scr.bottom() + 5, 52, 13)
+        p.setPen(Qt.NoPen)
+        p.setBrush(frame)
+        p.drawRoundedRect(neck, 3, 3)
+        p.drawRoundedRect(QRectF(r.center().x() - 54, neck.bottom() - 1, 108, 6), 3, 3)
+        p.end()

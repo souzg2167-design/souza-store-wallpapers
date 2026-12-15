@@ -19,8 +19,8 @@ if sys.getwindowsversion().build < 10240:
     sys.exit("SouzaPaper requer Windows 10 ou superior.")
 
 import winreg
-from PySide6.QtCore import QElapsedTimer, QEasingCurve, QEvent, QObject, QProcess, QRect, QRectF, QSize, Qt, QTimer, QUrl, QVariantAnimation, Signal
-from PySide6.QtGui import (QColor, QDesktopServices, QFontDatabase, QFont, QIcon, QImage, QLinearGradient, QMovie,
+from PySide6.QtCore import QElapsedTimer, QEasingCurve, QEvent, QObject, QPointF, QProcess, QRect, QRectF, QSize, Qt, QTimer, QUrl, QVariantAnimation, Signal
+from PySide6.QtGui import (QColor, QDesktopServices, QFontDatabase, QFontMetrics, QFont, QIcon, QImage, QLinearGradient, QMovie,
                            QPainter, QPainterPath, QPen, QPixmap)
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QSoundEffect, QVideoSink
 try:
@@ -33,7 +33,7 @@ from PySide6.QtNetwork import (QLocalServer, QLocalSocket, QNetworkAccessManager
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox,
                                QDialog, QFileDialog, QFormLayout, QFrame, QGridLayout,
                                QHBoxLayout, QLabel, QLineEdit, QListView,
-                               QListWidget, QListWidgetItem, QMainWindow, QMenu, QStyledItemDelegate,
+                               QListWidget, QListWidgetItem, QMainWindow, QMenu, QStyle, QStyledItemDelegate,
                                QMessageBox, QPlainTextEdit, QProgressBar, QProgressDialog, QScrollArea, QPushButton, QSlider,
                                QStackedLayout, QStackedWidget, QSystemTrayIcon,
                                QVBoxLayout, QWidget)
@@ -60,7 +60,7 @@ def load_web() -> bool:
     return QWebEngineView is not None
 
 APP_NAME = "SouzaPaper"
-APP_VERSION = "3.7.0"
+APP_VERSION = "4.0.0"
 SERVER_NAME = "SouzaPaper-singleton"
 APP_DIR = Path(os.environ.get("APPDATA", Path.home())) / APP_NAME
 THUMB_DIR = APP_DIR / "thumbs"
@@ -91,7 +91,7 @@ DEFAULT_CONFIG = {"library": [], "assignments": {}, "volume": 50, "muted": True,
                   "start_minimized": False, "minimize_to_tray": True, "bundled_seen": [], "transparency": True,
                   "pause_on_maximized": True, "pause_on_battery": True, "setup_done": False,
                   "monitor_layout": {}, "setup_devices": [], "gallery_seen": [],
-                  "theme": "vermelho", "favorites": [], "ui_sounds": True, "ui_sound_volume": 45, "monitor_order": [], "clone_mode": False, "framing": {}}
+                  "theme": "azul", "design": 4, "favorites": [], "ui_sounds": True, "ui_sound_volume": 45, "monitor_order": [], "clone_mode": False, "framing": {}}
 SHELL_CLASSES = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"}
 LICENSE_RECHECK_MS = 6 * 3600 * 1000
 
@@ -357,6 +357,9 @@ class Config:
                         if k in loaded and isinstance(loaded[k], want) and \
                                 (want is bool or not isinstance(loaded[k], bool)):
                             self.data[k] = loaded[k]
+                    if int(loaded.get("design", 0) or 0) < 4:  # visual novo: cor da logo como padrao
+                        self.data["theme"] = "azul"
+                        self.data["design"] = 4
             except (OSError, json.JSONDecodeError) as exc:
                 log.error("Config corrompida (%s), usando padroes.", exc)
         self.data["volume"] = min(max(int(self.data["volume"]), 0), 100)
@@ -869,61 +872,51 @@ class Thumbnailer(QObject):
 
 # ======================= UI =======================
 STYLE = """
-* { font-family: 'Inter', 'Segoe UI Variable Display', 'Segoe UI'; font-size: 13px; font-weight: 500; color: #E8EEFA; }
-QMainWindow, QWidget#page, QDialog { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #070B14, stop:1 #04060C); }
-QFrame#sidebar { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #0A1226, stop:1 #05080F);
-                 border-right: 1px solid rgba(56,140,255,0.16); border-top-right-radius: 18px; border-bottom-right-radius: 18px; }
-QLabel#brandSub { color: #4D8DFF; font-size: 11px; font-weight: 800; letter-spacing: 2px; }
-QLabel#logo { font-size: 20px; font-weight: 900; font-style: italic; padding: 0;
-              color: #FFFFFF; }
-QLabel#h1 { font-size: 26px; font-weight: 800; letter-spacing: -0.5px; }
-QLabel#muted { color: #7C8AA8; }
-QLabel#error { color: #FF7A8A; }
-QLabel#okmsg { color: #6EE7A8; }
+* { font-family: 'Manrope', 'Inter', 'Segoe UI'; font-size: 13px; font-weight: 500; color: #EEF1F8; }
+QMainWindow, QWidget#page, QDialog { background: #070B14; }
+QLabel#h1 { font-size: 28px; font-weight: 800; letter-spacing: -0.5px; }
+QLabel#muted { color: #8C93AB; }
+QLabel#error { color: #F08A8A; }
+QLabel#okmsg { color: #62D49C; }
 QLabel#mid { font-family: 'Cascadia Mono', Consolas; font-size: 22px; font-weight: 700; color: #7FB2FF; }
-QLabel#chip { background: rgba(56,140,255,0.14); color: #7FB2FF; border-radius: 10px; padding: 3px 10px; font-size: 12px; font-weight: 600; }
-QFrame#hero { border-radius: 18px; background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0A2A8A, stop:0.6 #1E6BFF, stop:1 #00B4FF); }
-QFrame#hero QLabel { background: transparent; color: white; }
-QLabel#heroTitle { font-size: 22px; font-weight: 800; }
-QPushButton { background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.08);
-              border-radius: 10px; padding: 9px 16px; font-weight: 600; }
-QPushButton:hover { background: rgba(255,255,255,0.11); border-color: rgba(56,140,255,0.45); }
-QPushButton:pressed { background: rgba(255,255,255,0.04); }
-QPushButton#primary { border: none; color: white; padding: 11px 18px;
-                      background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #1E6BFF, stop:1 #00B4FF); }
-QPushButton#primary:hover { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #4D8DFF, stop:1 #38CFFF); }
+QLabel#chip { background: rgba(56,140,255,0.14); color: #7FB2FF; border-radius: 12px; padding: 4px 12px; font-size: 12px; font-weight: 600; }
+QPushButton { background: #0D1628; border: none; border-radius: 19px; padding: 10px 18px; font-weight: 600; }
+QPushButton:hover { background: #1C2C52; }
+QPushButton:pressed { background: #0A1226; }
+QPushButton:disabled { color: #5A6180; }
+QPushButton#primary { color: white; background: #1E6BFF; font-weight: 700; }
+QPushButton#primary:hover { background: #4D8DFF; }
 QPushButton#primary:disabled { background: #1A2440; color: #5E6B85; }
-QPushButton#nav { background: transparent; border: none; text-align: left; padding: 12px 17px; font-size: 15px;
-                  margin: 2px 12px; border-radius: 10px; color: #9AA8C6; font-size: 14px; }
-QPushButton#nav:hover { background: rgba(255,255,255,0.05); color: #fff; }
-QPushButton#nav:checked { color: #fff; font-weight: 700;
-                          background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #1E6BFF, stop:1 #00B4FF); }
-QFrame#card { background: rgba(255,255,255,0.035); border: 1px solid rgba(255,255,255,0.07); border-radius: 16px; }
+QFrame#card { background: #0D1628; border: none; border-radius: 24px; }
 QListWidget { background: transparent; border: none; outline: none; }
-QListWidget::item { border-radius: 14px; padding: 8px; color: #D6E0F5; }
-QListWidget::item:hover { background: rgba(255,255,255,0.05); }
-QListWidget::item:selected { background: rgba(30,107,255,0.25); color: white; }
-QLineEdit, QComboBox, QPlainTextEdit { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.09);
-                                       border-radius: 10px; padding: 8px 12px; selection-background-color: #1E6BFF; }
+QListWidget::item { border-radius: 18px; padding: 8px; color: #C7CCDB; }
+QListWidget::item:hover { background: #0D1628; }
+QListWidget::item:selected { background: rgba(30,107,255,0.22); color: white; }
+QLineEdit, QComboBox, QPlainTextEdit { background: #0D1628; border: 1px solid transparent; border-radius: 19px;
+                                       padding: 9px 16px; selection-background-color: #1E6BFF; }
 QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus { border-color: #1E6BFF; }
-QComboBox::drop-down { border: none; width: 26px; }
-QComboBox QAbstractItemView { background: #0D1628; border: 1px solid #1C2C52; selection-background-color: #1E6BFF; outline: none; }
-QPlainTextEdit { font-family: 'Cascadia Mono', Consolas; }
-QSlider::groove:horizontal { height: 6px; background: rgba(255,255,255,0.08); border-radius: 3px; }
-QSlider::sub-page:horizontal { border-radius: 3px; background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #1E6BFF, stop:1 #00B4FF); }
+QComboBox::drop-down { border: none; width: 30px; }
+QComboBox QAbstractItemView { background: #0D1628; border: 1px solid #1C2C52; border-radius: 12px;
+                              selection-background-color: #1E6BFF; outline: none; padding: 4px; }
+QPlainTextEdit { font-family: 'Cascadia Mono', Consolas; border-radius: 16px; }
+QSlider::groove:horizontal { height: 6px; background: #1C2C52; border-radius: 3px; }
+QSlider::sub-page:horizontal { border-radius: 3px; background: #1E6BFF; }
 QSlider::handle:horizontal { background: white; width: 16px; height: 16px; margin: -5px 0; border-radius: 8px; }
 QCheckBox { spacing: 10px; }
-QCheckBox::indicator { width: 20px; height: 20px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.18); background: rgba(255,255,255,0.04); }
-QCheckBox::indicator:checked { border: none; background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #1E6BFF, stop:1 #00B4FF); }
+QCheckBox::indicator { width: 20px; height: 20px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.18); background: #0D1628; }
+QCheckBox::indicator:checked { border: none; background: #1E6BFF; }
+QProgressBar { background: #0D1628; border: none; border-radius: 4px; color: transparent; max-height: 8px; }
+QProgressBar::chunk { background: #1E6BFF; border-radius: 4px; }
 QScrollBar:vertical { background: transparent; width: 10px; margin: 4px; }
 QScrollBar::handle:vertical { background: rgba(255,255,255,0.12); border-radius: 3px; min-height: 40px; }
 QScrollBar::handle:vertical:hover { background: rgba(56,140,255,0.5); }
 QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page { height: 0; background: none; }
-QStatusBar { background: #04060C; color: #7C8AA8; }
-QToolTip { background: #0D1628; color: #E8EEFA; border: 1px solid #1C2C52; padding: 6px; border-radius: 6px; }
-QMenu { background: #0D1628; border: 1px solid #1C2C52; border-radius: 10px; padding: 6px; }
-QMenu::item { padding: 8px 18px; border-radius: 6px; }
+QStatusBar { background: #04060C; color: #8C93AB; }
+QToolTip { background: #0D1628; color: #EEF1F8; border: 1px solid #1C2C52; padding: 6px 10px; border-radius: 10px; }
+QMenu { background: #0D1628; border: 1px solid #1C2C52; border-radius: 14px; padding: 6px; }
+QMenu::item { padding: 9px 18px; border-radius: 10px; }
 QMenu::item:selected { background: #1E6BFF; }
+QDialog QLabel { background: transparent; }
 """
 
 
@@ -943,7 +936,7 @@ BASE_TOKENS = ("#1E6BFF", "#00B4FF", "#4D8DFF", "#7FB2FF", "#38CFFF", "56,140,25
                "#070B14", "#04060C", "#0A1226", "#05080F", "#0D1628", "#1C2C52", "#1A2440", "#0A2A8A")
 ACCENTS = {  # cores sobrias, sem neon
     "vermelho": ("Vermelho", "#E5484D"),
-    "azul":     ("Azul", "#3E7BFA"),
+    "azul":     ("Azul", "#4C82FF"),
     "roxo":     ("Roxo", "#8E5CF6"),
     "verde":    ("Verde", "#2FB67C"),
     "laranja":  ("Laranja", "#F0883E"),
@@ -951,7 +944,7 @@ ACCENTS = {  # cores sobrias, sem neon
     "dourado":  ("Dourado", "#D9A441"),
     "mono":     ("Branco", "#E6E6E6"),
 }
-NEUTRAL = ("#0B0B0E", "#08080A", "#0E0E12", "#0A0A0D", "#141418", "#26262E", "#1E1E24", "#1B1B21")
+NEUTRAL = ("#0E1120", "#0B0E1A", "#121628", "#0E1120", "#1F2439", "#262C45", "#283152", "#161A2C")
 
 
 def _theme_tokens(accent: str) -> tuple:
@@ -966,7 +959,7 @@ THEMES = {k: (label, _theme_tokens(color)) for k, (label, color) in ACCENTS.item
 
 
 def theme_colors(name: str) -> tuple:
-    return THEMES.get(name, THEMES["vermelho"])[1]
+    return THEMES.get(name, THEMES["azul"])[1]
 
 
 def themed_style(name: str, glass: bool) -> str:
@@ -1409,7 +1402,7 @@ class Updater(QObject):
 
 # ======================= Sons =======================
 SOUND_DIR = APP_DIR / "sons"
-SOUND_VERSION = 2
+SOUND_VERSION = 3
 
 
 def _synth(path: Path, notes: list, dur: float, vol: float = 0.35, rate: int = 44100) -> None:
@@ -1423,9 +1416,10 @@ def _synth(path: Path, notes: list, dur: float, vol: float = 0.35, rate: int = 4
         s0 = int(start * rate)
         for i in range(n - s0):
             t = i / rate
-            env = min(1.0, t / 0.006) * math.exp(-t * (6 if dur > 0.8 else 26))
-            v = (math.sin(2 * math.pi * freq * t) + 0.18 * math.sin(4 * math.pi * freq * t)
-                 + 0.06 * math.sin(6 * math.pi * freq * t)) * env * amp
+            env = min(1.0, t / 0.004) * math.exp(-t * (5 if dur > 0.8 else 22))
+            # timbre de madeira/marimba: fundamental + parcial 3.9x que morre rapido
+            v = (math.sin(2 * math.pi * freq * t)
+                 + 0.32 * math.sin(2 * math.pi * freq * 3.9 * t) * math.exp(-t * 90)) * env * amp
             buf[s0 + i] += v
     d = int(0.055 * rate)  # eco suave, da a sensacao "fofa"
     for i in range(len(buf) - 1, d - 1, -1):
@@ -1443,14 +1437,13 @@ def _synth(path: Path, notes: list, dur: float, vol: float = 0.35, rate: int = 4
 
 
 SOUND_SPECS = {
-    "hover":   ([(0, 1320, 0.25)], 0.06, 0.18),
-    "click":   ([(0, 620, 0.9), (0.004, 930, 0.35)], 0.11, 0.42),
-    "nav":     ([(0, 740, 0.7), (0.035, 990, 0.55)], 0.16, 0.36),
-    "toggle":  ([(0, 880, 0.6), (0.03, 660, 0.45)], 0.13, 0.32),
-    "success": ([(0, 784, 0.6), (0.07, 988, 0.55), (0.14, 1318, 0.5)], 0.42, 0.34),
-    "error":   ([(0, 392, 0.7), (0.08, 311, 0.6)], 0.3, 0.38),
-    "start":   ([(0, 196, 0.9), (0.0, 392, 0.5), (0.07, 523, 0.55), (0.14, 659, 0.6), (0.21, 784, 0.65),
-                 (0.30, 1047, 0.55), (0.30, 523, 0.5), (0.30, 784, 0.4)], 1.1, 0.45),
+    "click":   ([(0, 523, 0.8)], 0.09, 0.26),
+    "nav":     ([(0, 587, 0.7), (0.03, 784, 0.45)], 0.14, 0.24),
+    "toggle":  ([(0, 659, 0.6), (0.035, 523, 0.45)], 0.12, 0.22),
+    "fav":     ([(0, 440, 0.7), (0.05, 659, 0.5)], 0.22, 0.26),
+    "success": ([(0, 659, 0.6), (0.09, 988, 0.55)], 0.45, 0.28),
+    "error":   ([(0, 262, 0.7), (0.07, 220, 0.6)], 0.28, 0.26),
+    "start":   ([(0, 262, 0.6), (0.09, 392, 0.55), (0.18, 523, 0.55), (0.30, 784, 0.5)], 1.0, 0.30),
 }
 
 
@@ -1491,8 +1484,6 @@ class Sounds(QObject):
         if isinstance(obj, QPushButton) and obj.isEnabled():
             if t == QEvent.MouseButtonPress and ev.button() == Qt.LeftButton:
                 self.play("nav" if obj.objectName() == "nav" else "click")
-            elif t == QEvent.Enter and obj.objectName() == "nav":
-                self.play("hover")
         elif isinstance(obj, QCheckBox) and t == QEvent.MouseButtonRelease and obj.isEnabled():
             self.play("toggle")
         return False
@@ -1708,57 +1699,216 @@ def is_thumb_name(name: str) -> bool:
     return ".thumb." in name.lower()
 
 
-class HeartDelegate(QStyledItemDelegate):
-    """Desenha um coracao no canto da miniatura; clicar nele favorita sem abrir o wallpaper."""
+class AutoLabel(QLabel):
+    """Rotulo que some quando nao tem texto (avisos da galeria)."""
+
+    def setText(self, text: str) -> None:
+        super().setText(text)
+        self.setVisible(bool(text))
+
+
+class TileDelegate(QStyledItemDelegate):
+    """Miniatura arredondada: imagem, etiqueta (nome legivel ou qualidade), 'Animado' e coracao."""
+    HEART = """M12 20c-8-5-9-9-9-11.5C3 5.5 5.5 3.5 8 3.5c2 0 3.3 1.3 4 2.5.7-1.2 2-2.5 4-2.5 2.5 0 5 2 5 5 0 2.5-1 6.5-9 11.5z"""
 
     def __init__(self, page):
         super().__init__(page.grid)
         self.page = page
 
-    def heart_rect(self, option) -> QRectF:
+    def sizeHint(self, option, index) -> QSize:
+        return QSize(*self.page.tile)
+
+    def tile_rect(self, option) -> QRectF:
         r = option.rect
-        icon_w = 240
-        left = r.x() + (r.width() - icon_w) / 2
-        return QRectF(left + icon_w - 38, r.y() + 10, 30, 30)
+        tw, th = self.page.tile
+        return QRectF(r.x() + (r.width() - tw) / 2, r.y() + (r.height() - th) / 2, tw, th)
+
+    def heart_rect(self, option) -> QRectF:
+        t = self.tile_rect(option)
+        return QRectF(t.right() - 44, t.top() + 10, 34, 34)
+
+    @staticmethod
+    def heart_path(rect: QRectF) -> QPainterPath:
+        hp = QPainterPath()
+        sx, sy = rect.width() / 24, rect.height() / 24
+        pts = [(12, 20), (4, 15, 3, 11, 3, 8.5), (3, 5.5, 5.5, 3.5, 8, 3.5), (10, 3.5, 11.3, 4.8, 12, 6),
+               (12.7, 4.8, 14, 3.5, 16, 3.5), (18.5, 3.5, 21, 5.5, 21, 8.5), (21, 11, 20, 15, 12, 20)]
+        f = lambda x, y: QPointF(rect.x() + x * sx, rect.y() + y * sy)
+        hp.moveTo(f(*pts[0]))
+        for c in pts[1:]:
+            hp.cubicTo(f(c[0], c[1]), f(c[2], c[3]), f(c[4], c[5]))
+        return hp
 
     def paint(self, p, option, index) -> None:
-        super().paint(p, option, index)
         wid = index.data(Qt.UserRole)
-        fav = f"g:{wid}" in self.page.main.config.data["favorites"]
-        hr = self.heart_rect(option)
+        page = self.page
+        w = page.entries.get(wid, {})
+        t = self.tile_rect(option)
         p.save()
         p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        sel = bool(option.state & QStyle.State_Selected)
+        hover = bool(option.state & QStyle.State_MouseOver)
+        if sel:
+            ring = QPainterPath()
+            ring.addRoundedRect(t.adjusted(-4, -4, 4, 4), 25, 25)
+            p.setPen(QPen(QColor(v3.PANEL["blue"]), 3))
+            p.setBrush(Qt.NoBrush)
+            p.drawPath(ring)
+        clip = QPainterPath()
+        clip.addRoundedRect(t, 22, 22)
+        p.setClipPath(clip)
+        tf = page._thumb_file(wid) if wid in page.entries else None
+        pix = v3.load_pix(tf) if tf is not None and tf.exists() else None
+        if pix is None or pix.isNull():
+            pix = index.data(Qt.DecorationRole).pixmap(256, 160) if index.data(Qt.DecorationRole) else None
+        p.fillRect(t, QColor(v3.PANEL["card"]))
+        if pix is not None and not pix.isNull():
+            s = pix.size().scaled(t.size().toSize(), Qt.KeepAspectRatioByExpanding)
+            p.drawPixmap(QRectF(t.center().x() - s.width() / 2, t.center().y() - s.height() / 2,
+                                s.width(), s.height()), pix, QRectF(pix.rect()))
+        if hover and not sel:
+            p.fillRect(t, QColor(255, 255, 255, 14))
+        f = QFont(p.font())
+        f.setPointSizeF(8.6)
+        f.setWeight(QFont.Bold)
+        p.setFont(f)
+        fm = QFontMetrics(f)
+        # etiqueta de baixo: nome legivel ou qualidade
+        label = v3.readable_title(w.get("title", "")) or v3.quality_label(w.get("width"))
+        if label:
+            label = fm.elidedText(label, Qt.ElideRight, int(t.width() - 70))
+            lw = fm.horizontalAdvance(label) + 20
+            lr = QRectF(t.left() + 10, t.bottom() - 36, lw, 26)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(14, 17, 32, 190))
+            p.drawRoundedRect(lr, 13, 13)
+            p.setPen(QColor("#FFFFFF"))
+            p.drawText(lr, Qt.AlignCenter, label)
+        if page.is_animated(w):
+            ar = QRectF(t.left() + 10, t.top() + 10, fm.horizontalAdvance("Animado") + 18, 24)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(v3.PANEL["blue"]))
+            p.drawRoundedRect(ar, 12, 12)
+            p.setPen(QColor("#FFFFFF"))
+            p.drawText(ar, Qt.AlignCenter, "Animado")
+        if page.local_path(wid).exists() if wid in page.entries else False:
+            dr = QRectF(t.right() - 44, t.bottom() - 36, 34, 26)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(14, 17, 32, 190))
+            p.drawRoundedRect(dr, 13, 13)
+            v3.draw_icon(p, "download", dr.adjusted(10, 6, -10, -6), QColor("#62D49C"), 2.0)
+        # coracao
+        hr = self.heart_rect(option)
+        fav = f"g:{wid}" in page.main.config.data["favorites"]
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(0, 0, 0, 140))
-        p.drawRoundedRect(hr, 9, 9)
-        ir = hr.adjusted(7, 7, -7, -7)
+        p.setBrush(QColor(14, 17, 32, 160))
+        p.drawEllipse(hr)
+        ir = hr.adjusted(9, 9, -9, -8)
         if fav:
-            p.translate(ir.topLeft())
-            p.scale(ir.width() / 24, ir.height() / 24)
-            hp = QPainterPath()
-            hp.moveTo(12, 20)
-            hp.cubicTo(4, 15, 3, 11, 3, 8.5)
-            hp.cubicTo(3, 5.5, 5.5, 3.5, 8, 3.5)
-            hp.cubicTo(10, 3.5, 11.3, 4.8, 12, 6)
-            hp.cubicTo(12.7, 4.8, 14, 3.5, 16, 3.5)
-            hp.cubicTo(18.5, 3.5, 21, 5.5, 21, 8.5)
-            hp.cubicTo(21, 11, 20, 15, 12, 20)
-            p.fillPath(hp, v3.ACCENT)
+            p.fillPath(self.heart_path(ir), QColor(v3.PANEL["danger"]))
         else:
-            v3.draw_icon(p, "heart", ir, QColor("#EDEDF0"), 1.8)
+            p.setPen(QPen(QColor("#FFFFFF"), 1.8))
+            p.setBrush(Qt.NoBrush)
+            p.drawPath(self.heart_path(ir))
         p.restore()
 
     def editorEvent(self, event, model, option, index) -> bool:
-        if event.type() == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton \
+        if event.type() in (QEvent.MouseButtonPress, QEvent.MouseButtonRelease, QEvent.MouseButtonDblClick) \
                 and self.heart_rect(option).contains(event.position()):
-            self.page.main.toggle_favorite(f"g:{index.data(Qt.UserRole)}")
-            self.page.update_detail()
-            self.page.grid.viewport().update()
-            return True
-        if event.type() in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick) \
-                and self.heart_rect(option).contains(event.position()):
+            if event.type() == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton:
+                self.page.main.toggle_favorite(f"g:{index.data(Qt.UserRole)}")
+                self.page.update_detail()
+                self.page.update_counts()
+                self.page.grid.viewport().update()
             return True
         return super().editorEvent(event, model, option, index)
+
+
+class PositionCard(QFrame):
+    """Posicao do wallpaper na tela (horizontal, vertical, zoom) — muda o monitor ao vivo."""
+
+    def __init__(self, main, devices):
+        super().__init__(objectName="poscard")
+        self.main, self.devices = main, devices
+        P = v3.PANEL
+        self.setStyleSheet("QFrame#poscard { background: %s; border-radius: 18px; }"
+                           "QFrame#poscard QLabel { background: transparent; }" % P["card"])
+        v = QVBoxLayout(self)
+        v.setContentsMargins(16, 12, 16, 14)
+        v.setSpacing(8)
+        head = QHBoxLayout()
+        t = QLabel("Posição na tela")
+        t.setStyleSheet("color: %s; font-size: 14px; font-weight: 700;" % P["text"])
+        head.addWidget(t)
+        head.addStretch(1)
+        reset = QPushButton("Redefinir")
+        reset.setCursor(Qt.PointingHandCursor)
+        reset.setStyleSheet("QPushButton { background: transparent; border: none; padding: 0; color: %s;"
+                            " font-size: 12px; font-weight: 600; min-height: 0; }"
+                            "QPushButton:hover { color: %s; }" % (P["muted"], P["text"]))
+        reset.clicked.connect(self.reset)
+        head.addWidget(reset)
+        v.addLayout(head)
+        self.sl = {}
+        self.vals = {}
+        for key, label, lo, hi in (("x", "Horizontal", -100, 100), ("y", "Vertical", -100, 100),
+                                   ("zoom", "Zoom", 100, 300)):
+            row = QHBoxLayout()
+            row.setSpacing(10)
+            lb = QLabel(label)
+            lb.setFixedWidth(74)
+            lb.setStyleSheet("color: #C7CCDB; font-size: 13px;")
+            s = QSlider(Qt.Horizontal, minimum=lo, maximum=hi)
+            s.setStyleSheet("QSlider::groove:horizontal { height: 6px; background: #30375A; border-radius: 3px; }"
+                            "QSlider::sub-page:horizontal { background: %s; border-radius: 3px; }"
+                            "QSlider::handle:horizontal { background: white; width: 16px; height: 16px;"
+                            " margin: -5px 0; border-radius: 8px; }" % P["blue"])
+            val = QLabel("")
+            val.setFixedWidth(40)
+            val.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            val.setStyleSheet("color: %s; font-size: 12px; font-weight: 600;" % P["muted"])
+            s.valueChanged.connect(self._changed)
+            row.addWidget(lb)
+            row.addWidget(s, 1)
+            row.addWidget(val)
+            v.addLayout(row)
+            self.sl[key], self.vals[key] = s, val
+        self._sync = False
+        self.saver = QTimer(self, singleShot=True, interval=600)
+        self.saver.timeout.connect(self.main.config.save)
+
+    def load(self) -> None:
+        devs = self.devices()
+        zoom, fx, fy = framing_of(self.main.config, devs[0]) if devs else (1.0, 0.0, 0.0)
+        self._sync = True
+        self.sl["x"].setValue(int(round(fx * 100)))
+        self.sl["y"].setValue(int(round(fy * 100)))
+        self.sl["zoom"].setValue(int(round(zoom * 100)))
+        self._sync = False
+        self._labels()
+
+    def _labels(self) -> None:
+        self.vals["x"].setText(str(self.sl["x"].value()))
+        self.vals["y"].setText(str(self.sl["y"].value()))
+        self.vals["zoom"].setText(f"{self.sl['zoom'].value()}%")
+
+    def _changed(self, _v=None) -> None:
+        self._labels()
+        if self._sync:
+            return
+        z, x, y = self.sl["zoom"].value() / 100, self.sl["x"].value() / 100, self.sl["y"].value() / 100
+        for dev in self.devices():
+            self.main.manager.set_framing(dev, z, x, y, save=False)
+        self.saver.start()
+
+    def reset(self) -> None:
+        self._sync = True
+        self.sl["x"].setValue(0)
+        self.sl["y"].setValue(0)
+        self.sl["zoom"].setValue(100)
+        self._sync = False
+        self._changed()
 
 
 class GalleryPage(QWidget):
@@ -1785,137 +1935,176 @@ class GalleryPage(QWidget):
         self.auto_timer.start()
         QTimer.singleShot(1200, self._first_load)
 
-        v = QVBoxLayout(self)
-        v.setContentsMargins(24, 20, 24, 16)
+        P = v3.PANEL
+        root = QHBoxLayout(self)
+        root.setContentsMargins(20, 6, 20, 18)
+        root.setSpacing(18)
+
+        # ---- coluna de filtros ----
+        side = QFrame(objectName="sidecol")
+        side.setFixedWidth(224)
+        side.setStyleSheet("QFrame#sidecol { background: %s; border-radius: 26px; }"
+                           "QFrame#sidecol QLabel { background: transparent; }" % P["bg"])
+        sv = QVBoxLayout(side)
+        sv.setContentsMargins(12, 18, 12, 14)
+        sv.setSpacing(4)
+        self.kind_filter = "all"
+        self.filter_btns = {}
+        groups = (("Galeria", (("all", "Todos"), ("animated", "Animados"), ("still", "Sólidos"))),
+                  ("Seus", (("fav", "Favoritos"), ("downloaded", "Baixados"), ("inuse", "Em uso agora"))))
+        for gi, (gname, entries) in enumerate(groups):
+            if gi:
+                sv.addSpacing(16)
+            gl = QLabel(gname)
+            gl.setStyleSheet("color: %s; font-size: 13px; font-weight: 600; padding: 4px 10px 6px 10px;" % P["muted"])
+            sv.addWidget(gl)
+            for key, label in entries:
+                b = QPushButton(checkable=True)
+                b.setCursor(Qt.PointingHandCursor)
+                b.setFixedHeight(44)
+                b.setStyleSheet("QPushButton { background: transparent; border-radius: 14px; padding: 0; }"
+                                "QPushButton:hover { background: %s; }"
+                                "QPushButton:checked { background: %s; }" % (P["hover"], P["card"]))
+                hl = QHBoxLayout(b)
+                hl.setContentsMargins(12, 0, 10, 0)
+                name = QLabel(label)
+                name.setAttribute(Qt.WA_TransparentForMouseEvents)
+                name.setStyleSheet("color: %s; font-size: 14px; font-weight: 600;" % P["text"])
+                cnt = QLabel("0")
+                cnt.setAttribute(Qt.WA_TransparentForMouseEvents)
+                cnt.setFixedHeight(22)
+                cnt.setMinimumWidth(30)
+                cnt.setAlignment(Qt.AlignCenter)
+                hl.addWidget(name)
+                hl.addStretch(1)
+                hl.addWidget(cnt)
+                b.clicked.connect(lambda _=False, k=key: self.set_kind_filter(k))
+                sv.addWidget(b)
+                self.filter_btns[key] = (b, cnt)
+        sv.addStretch(1)
+        note = QLabel("<b style='color:%s; font-size:14px'>Novos toda semana</b><br>"
+                      "Os wallpapers que a Souza Store publica aparecem aqui sozinhos." % P["text"])
+        note.setWordWrap(True)
+        note.setStyleSheet("QLabel { background: %s; border-radius: 16px; padding: 14px; color: %s;"
+                           " font-size: 12px; }" % (P["card"], P["muted"]))
+        sv.addWidget(note)
+        root.addWidget(side)
+
+        # ---- coluna central ----
+        mid = QVBoxLayout()
+        mid.setSpacing(6)
         top = QHBoxLayout()
-        top.addWidget(QLabel("Galeria Souza Store", objectName="h1"))
+        tv = QVBoxLayout()
+        tv.setSpacing(0)
+        tv.addWidget(QLabel("Explorar", objectName="h1"))
+        self.count_lbl = QLabel("", objectName="muted")
+        self.count_lbl.setStyleSheet("font-size: 14px;")
+        tv.addWidget(self.count_lbl)
+        top.addLayout(tv)
         top.addStretch(1)
-        self.search = QLineEdit(placeholderText="Buscar na galeria...")
-        self.search.setFixedWidth(240)
+        self.search = QLineEdit(placeholderText="Buscar por nome")
+        self.search.setFixedSize(260, 44)
+        self.search.setStyleSheet("QLineEdit { background: %s; border-radius: 22px; padding: 0 18px; font-size: 14px; }"
+                                  % P["bg"])
         self.search.textChanged.connect(self.filter_items)
         top.addWidget(self.search)
-        self.refresh_btn = QPushButton("⟳  Atualizar")
+        self.refresh_btn = QPushButton("Atualizar")
+        self.refresh_btn.setFixedHeight(44)
         self.refresh_btn.clicked.connect(lambda: self.refresh())
         top.addWidget(self.refresh_btn)
-        self.add_btn = QPushButton("＋  Adicionar", objectName="primary")
+        self.add_btn = QPushButton("Publicar", objectName="primary")
+        self.add_btn.setFixedHeight(44)
         self.add_btn.setToolTip("Publica wallpapers na galeria de todos os usuários")
         self.add_btn.clicked.connect(lambda: self.publish_files())
         top.addWidget(self.add_btn)
-        self.add_dir_btn = QPushButton("＋  Pasta inteira")
+        self.add_dir_btn = QPushButton("Publicar pasta")
+        self.add_dir_btn.setFixedHeight(44)
         self.add_dir_btn.setToolTip("Publica todos os wallpapers de uma pasta (inclui subpastas)")
         self.add_dir_btn.clicked.connect(self.publish_folder)
         top.addWidget(self.add_dir_btn)
-        v.addLayout(top)
-        chips = QHBoxLayout()
-        chips.setSpacing(8)
-        self.kind_filter = "all"
-        self.kind_btns = {}
-        for key, label in (("all", "Todos"), ("animated", "Animados"), ("still", "Sólidos")):
-            b = QPushButton(label, checkable=True)
-            b.setCursor(Qt.PointingHandCursor)
-            b.setStyleSheet("QPushButton { background: transparent; border: 1px solid transparent; border-radius: 10px;"
-                            " padding: 7px 16px; color: #8B8D98; font-weight: 600; }"
-                            "QPushButton:hover { color: #EDEDF0; }"
-                            "QPushButton:checked { color: #EDEDF0; background: #1B1B21; border-color: rgba(255,255,255,0.08); }")
-            b.clicked.connect(lambda _=False, k=key: self.set_kind_filter(k))
-            chips.addWidget(b)
-            self.kind_btns[key] = b
-        self.kind_btns["all"].setChecked(True)
-        chips.addStretch(1)
-        v.addLayout(chips)
-        self.status = QLabel("Wallpapers novos aparecem aqui assim que forem lançados.", objectName="muted")
+        mid.addLayout(top)
+        self.status = AutoLabel("", objectName="muted")
         self.status.setWordWrap(True)
-        v.addWidget(self.status)
-
-        body = QHBoxLayout()
+        self.status.setText("")
+        mid.addWidget(self.status)
+        mid.addSpacing(8)
         self.grid = QListWidget()
         self.grid.setViewMode(QListView.IconMode)
-        self.grid.setIconSize(QSize(240, 135))
-        self.grid.setGridSize(QSize(262, 180))
+        self.grid.setIconSize(QSize(256, 160))
+        self.grid.setGridSize(QSize(274, 178))
         self.grid.setResizeMode(QListView.Adjust)
         self.grid.setMovement(QListView.Static)
         self.grid.setUniformItemSizes(True)
-        self.grid.setWordWrap(True)
+        self.grid.setMouseTracking(True)
+        self.grid.setStyleSheet("QListWidget { background: transparent; border: none; outline: 0; }"
+                                "QListWidget::item, QListWidget::item:hover, QListWidget::item:selected"
+                                " { background: transparent; border: none; }")
         self.grid.currentItemChanged.connect(lambda *_: self.update_detail())
         self.grid.itemDoubleClicked.connect(lambda *_: self.download_selected(True))
-        self.grid.setItemDelegate(HeartDelegate(self))
-        self.grid.setSpacing(6)
-        self.grid.setStyleSheet(
-            "QListWidget { background: transparent; border: none; outline: 0; }"
-            "QListWidget::item { border-radius: 14px; padding: 6px 6px 8px 6px; color: #A1A1AA; }"
-            "QListWidget::item:hover { background: #16161B; color: #F5F5F7; }"
-            "QListWidget::item:selected { background: #1A2030; color: #F5F5F7; }")
-        body.addWidget(self.grid, 1)
+        self.tile = (256, 160)
+        self.grid.setItemDelegate(TileDelegate(self))
+        self.grid.viewport().installEventFilter(self)
+        mid.addWidget(self.grid, 1)
+        root.addLayout(mid, 1)
 
-        P = v3.PANEL
-        card = QFrame(objectName="detailpanel")
-        card.setFixedWidth(360)
-        card.setStyleSheet("QFrame#detailpanel { background: %s; border-radius: 16px;"
-                           " border: 1px solid rgba(255,255,255,0.05); }"
-                           "QFrame#detailpanel QLabel { background: transparent; border: none; }" % P["bg"])
+        # ---- painel do wallpaper ----
+        card = QFrame(objectName="sheet")
+        card.setFixedWidth(372)
+        card.setStyleSheet("QFrame#sheet { background: %s; border-radius: 26px; }"
+                           "QFrame#sheet QLabel { background: transparent; }" % P["bg"])
         cv = QVBoxLayout(card)
         cv.setContentsMargins(16, 16, 16, 14)
-        cv.setSpacing(0)
-        head = QHBoxLayout()
-        cap = QLabel("DETALHES DO WALLPAPER")
-        cap.setStyleSheet("color: %s; font-size: 11px; font-weight: 700; letter-spacing: 0.8px;" % P["muted"])
-        head.addWidget(cap)
-        head.addStretch(1)
-        self.d_status = QLabel("Na biblioteca")
-        self.d_status.setStyleSheet("QLabel { background: rgba(47,182,124,0.12); color: #4CC38A; border-radius: 9px;"
-                                    " padding: 3px 9px; font-size: 11px; font-weight: 600; }")
-        self.d_status.hide()
-        head.addWidget(self.d_status)
-        cv.addLayout(head)
-        cv.addSpacing(12)
-        self.preview = v3.RoundedPreview(186)
-        cv.addWidget(self.preview)
-        cv.addSpacing(14)
+        cv.setSpacing(12)
+        stage_box = QVBoxLayout()
+        stage_box.setSpacing(8)
+        self.preview = v3.MonitorStage()
+        stage_box.addWidget(self.preview)
+        self.mon_row = QHBoxLayout()
+        self.mon_row.setSpacing(6)
+        stage_box.addLayout(self.mon_row)
+        cv.addLayout(stage_box)
+        self.apply_device = None
+        self.mon_chips = []
+        tb = QVBoxLayout()
+        tb.setSpacing(2)
         self.d_name = QLabel("Nenhum selecionado", wordWrap=True)
-        self.d_name.setStyleSheet("color: %s; font-size: 20px; font-weight: 700;" % P["text"])
-        cv.addWidget(self.d_name)
-        cv.addSpacing(4)
+        self.d_name.setStyleSheet("color: %s; font-size: 21px; font-weight: 800;" % P["text"])
         self.d_info = QLabel("", wordWrap=True)
         self.d_info.setStyleSheet("color: %s; font-size: 13px; font-weight: 500;" % P["muted"])
-        cv.addWidget(self.d_info)
-        cv.addSpacing(14)
-        cards = QHBoxLayout()
-        cards.setSpacing(8)
-        self.d_format = v3.InfoCard("Formato")
-        self.d_size = v3.InfoCard("Tamanho")
-        cards.addWidget(self.d_format)
-        cards.addWidget(self.d_size)
-        cv.addLayout(cards)
-        cv.addSpacing(14)
+        tb.addWidget(self.d_name)
+        tb.addWidget(self.d_info)
+        cv.addLayout(tb)
+        self.chip_row = QHBoxLayout()
+        self.chip_row.setSpacing(6)
+        cv.addLayout(self.chip_row)
         self.progress = QProgressBar()
-        self.progress.setTextVisible(True)
+        self.progress.setTextVisible(False)
         self.progress.setFixedHeight(8)
-        self.progress.setStyleSheet("QProgressBar { background: %s; border: none; border-radius: 4px; color: transparent; }"
-                                    "QProgressBar::chunk { background: %s; border-radius: 4px; }" % (P["card"], P["blue"]))
         self.progress.hide()
         cv.addWidget(self.progress)
         self.apply_btn = QPushButton("Aplicar wallpaper")
         v3.style_primary(self.apply_btn)
         self.apply_btn.clicked.connect(lambda: self.download_selected(True))
-        self.fav_btn = QPushButton("Adicionar aos favoritos")
+        cv.addWidget(self.apply_btn)
+        row2 = QHBoxLayout()
+        row2.setSpacing(8)
+        self.fav_btn = QPushButton("Favorito")
         v3.style_secondary(self.fav_btn, "heart")
         self.fav_btn.clicked.connect(self.toggle_fav_selected)
-        self.dl_btn = QPushButton("Só baixar para a biblioteca")
+        self.dl_btn = QPushButton("Só baixar")
         v3.style_secondary(self.dl_btn, "download")
         self.dl_btn.clicked.connect(lambda: self.download_selected(False))
+        row2.addWidget(self.fav_btn)
+        row2.addWidget(self.dl_btn)
+        cv.addLayout(row2)
+        self.pos_card = PositionCard(self.main, lambda: self._apply_devices())
+        cv.addWidget(self.pos_card)
         self.del_btn = QPushButton("Remover da galeria")
         v3.style_danger_link(self.del_btn)
         self.del_btn.clicked.connect(self.unpublish_selected)
-        btns = QVBoxLayout()
-        btns.setSpacing(8)
-        for w in (self.apply_btn, self.fav_btn, self.dl_btn):
-            btns.addWidget(w)
-        cv.addLayout(btns)
-        cv.addSpacing(6)
         cv.addWidget(self.del_btn, 0, Qt.AlignHCenter)
         cv.addStretch(1)
-        body.addWidget(card)
-        v.addLayout(body, 1)
+        root.addWidget(card)
         self.sync_admin()
 
     def status_text(self, text: str) -> None:
@@ -2101,7 +2290,7 @@ class GalleryPage(QWidget):
             self._mark(wid)
             self._load_thumb(wid)
         n = len(self.entries)
-        self.status.setText(f"{n} wallpaper(s) disponíveis." if n else "Nenhum wallpaper publicado ainda.")
+        self.status.setText("" if n else "Nenhum wallpaper publicado ainda.")
         if current in self.items:
             self.grid.setCurrentItem(self.items[current])
         elif n:
@@ -2171,20 +2360,76 @@ class GalleryPage(QWidget):
         item = self.items.get(wid)
         if item:
             title = self.entries[wid].get("title", wid)
-            item.setText(("✓ " if self.local_path(wid).exists() else "") + title)
+            item.setText(title)
 
-    def filter_items(self, text: str) -> None:
-        t = text.lower().strip()
+    def eventFilter(self, obj, ev) -> bool:
+        if ev.type() == QEvent.Resize and obj is self.grid.viewport():
+            self._fit_grid()
+        return False
+
+    def _fit_grid(self) -> None:
+        """Colunas que preenchem a largura toda: miniaturas de 220 a 320px, sempre 16:10."""
+        avail = self.grid.viewport().width() - 14  # folga para a barra de rolagem
+        gap = 16
+        cols = max(1, int(avail // (210 + gap)))
+        tw = max(160, min(int(avail // cols) - gap, 380))
+        th = int(tw * 10 / 16)
+        if (tw, th) != self.tile:
+            self.tile = (tw, th)
+            self.grid.setIconSize(QSize(tw, th))
+            self.grid.setGridSize(QSize(tw + gap, th + gap))
+            self.grid.doItemsLayout()
+
+    def _in_use(self) -> set:
+        used = set(self.main.config.data["assignments"].values())
+        return {wid for wid in self.entries if str(self.local_path(wid).resolve()) in used
+                or str(self.local_path(wid)) in used}
+
+    def _matches(self, key: str, wid: str, w: dict, favs: set, used: set) -> bool:
+        if key == "all":
+            return True
+        if key == "animated":
+            return self.is_animated(w)
+        if key == "still":
+            return not self.is_animated(w)
+        if key == "fav":
+            return f"g:{wid}" in favs
+        if key == "downloaded":
+            return self.local_path(wid).exists()
+        if key == "inuse":
+            return wid in used
+        return True
+
+    def filter_items(self, text: str = "") -> None:
+        t = (text if isinstance(text, str) else self.search.text()).lower().strip()
+        favs = set(self.main.config.data["favorites"])
+        used = self._in_use()
+        shown = 0
         for wid, item in self.items.items():
             w = self.entries[wid]
             hay = f"{wid} {w.get('title', '')}".lower()
-            anim = self.is_animated(w)
-            kind_ok = self.kind_filter == "all" or (self.kind_filter == "animated") == anim
-            item.setHidden(not kind_ok or (bool(t) and t not in hay))
+            ok = self._matches(self.kind_filter, wid, w, favs, used) and (not t or t in hay)
+            item.setHidden(not ok)
+            shown += ok
+        self.count_lbl.setText(f"{shown} de {len(self.entries)} wallpapers" if shown != len(self.entries)
+                               else f"{len(self.entries)} wallpapers na galeria")
+        self.update_counts(favs, used)
+
+    def update_counts(self, favs=None, used=None) -> None:
+        favs = set(self.main.config.data["favorites"]) if favs is None else favs
+        used = self._in_use() if used is None else used
+        P = v3.PANEL
+        for key, (btn, lbl) in self.filter_btns.items():
+            n = sum(1 for wid, w in self.entries.items() if self._matches(key, wid, w, favs, used))
+            lbl.setText(str(n))
+            on = key == self.kind_filter
+            lbl.setStyleSheet("QLabel { background: %s; color: %s; border-radius: 11px; padding: 0 8px;"
+                              " font-size: 12px; font-weight: 700; }"
+                              % ((P["blue"], "#FFFFFF") if on else (P["ink"], P["muted"])))
 
     def set_kind_filter(self, key: str) -> None:
         self.kind_filter = key
-        for k, b in self.kind_btns.items():
+        for k, (b, _l) in self.filter_btns.items():
             b.setChecked(k == key)
         self.filter_items(self.search.text())
 
@@ -2198,43 +2443,121 @@ class GalleryPage(QWidget):
         if item:
             self.main.toggle_favorite(f"g:{item.data(Qt.UserRole)}")
             self.update_detail()
+            self.update_counts()
             self.grid.viewport().update()
+
+    # ---- monitor de destino do painel ----
+    def _apply_devices(self) -> list:
+        return [m["device"] for m in self.main.manager.monitors
+                if self.apply_device is None or m["device"] == self.apply_device]
+
+    def _mon_name(self, device) -> str:
+        if device is None:
+            return "todos os monitores"
+        m = next((m for m in self.main.manager.monitors if m["device"] == device), None)
+        return f"Monitor {self.main.monitor_number(m)}" if m else "monitor"
+
+    def refresh_targets(self) -> None:
+        mons = self.main.ordered_monitors() if hasattr(self.main, "ordered_monitors") else []
+        devs = [m["device"] for m in mons]
+        if self.main.config.data["clone_mode"] or self.apply_device not in devs:
+            self.apply_device = None if (self.main.config.data["clone_mode"] or len(devs) != 1) else devs[0]
+        for b in self.mon_chips:
+            b.hide()
+            b.setParent(None)
+            b.deleteLater()
+        self.mon_chips = []
+        while self.mon_row.count():
+            self.mon_row.takeAt(0)
+        self.mon_row.addStretch(1)
+        P = v3.PANEL
+        opts = [(f"Monitor {i + 1}", m["device"]) for i, m in enumerate(mons)] if len(mons) > 1 else []
+        opts += [("Todos", None)] if len(mons) > 1 else []
+        if self.main.config.data["clone_mode"]:
+            opts = [("Todos (clonado)", None)]
+        for label, dev in opts:
+            b = QPushButton(label, checkable=True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setFixedHeight(30)
+            b.setChecked(dev == self.apply_device)
+            b.setStyleSheet("QPushButton { background: %s; color: %s; border-radius: 15px; padding: 0 14px;"
+                            " font-size: 12px; font-weight: 700; }"
+                            "QPushButton:hover { background: %s; }"
+                            "QPushButton:checked { background: %s; color: %s; }"
+                            % (P["card"], P["muted"], P["hover"], P["text"], P["ink"]))
+            b.clicked.connect(lambda _=False, d=dev: self._pick_device(d))
+            self.mon_row.addWidget(b)
+            self.mon_chips.append(b)
+        self.mon_row.addStretch(1)
+        self.pos_card.load()
+
+    def _pick_device(self, device) -> None:
+        self.apply_device = device
+        for b in self.mon_chips:
+            b.setChecked(False)
+        self.refresh_targets()
+        self.update_detail()
+
+    def _chip(self, text: str, ok: bool = False) -> QLabel:
+        P = v3.PANEL
+        c = QLabel(text)
+        c.setStyleSheet("QLabel { background: %s; color: %s; border-radius: 13px; padding: 5px 11px;"
+                        " font-size: 12px; font-weight: 600; }"
+                        % (("rgba(76,195,138,0.15)", "#62D49C") if ok else (P["card"], "#C7CCDB")))
+        return c
 
     def update_detail(self) -> None:
         item = self.grid.currentItem()
         has = item is not None
+        while self.chip_row.count():
+            w = self.chip_row.takeAt(0).widget()
+            if w:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
         self.apply_btn.setEnabled(has)
         self.dl_btn.setEnabled(has)
         self.fav_btn.setEnabled(has)
-        fav = has and f"g:{item.data(Qt.UserRole)}" in self.main.config.data["favorites"]
-        self.fav_btn.setText("Remover dos favoritos" if fav else "Adicionar aos favoritos")
-        self.fav_btn.setIcon(v3.icon_pixmap("heart", "#EF7777" if fav else v3.PANEL["text"]))
         self.del_btn.setVisible(has and self.is_admin)
         if not has:
-            self.preview.setPixmap(QPixmap())
-            self.d_status.hide()
-            self.d_format.set_value("—")
-            self.d_size.set_value("—")
+            self.preview.set_image(QPixmap())
             self.d_name.setText("Nenhum selecionado")
-            self.d_info.setText("Escolha um wallpaper na grade para ver os detalhes.")
+            self.d_info.setText("Escolha um wallpaper na grade.")
             self.progress.setVisible(self.publisher.busy)
-            self.dl_btn.show()
             return
         wid = item.data(Qt.UserRole)
         w = self.entries[wid]
         tf = self._thumb_file(wid)
-        self.preview.setPixmap(QPixmap(str(tf)) if tf.exists() else item.icon().pixmap(240, 135))
-        self.d_name.setText(w.get("title", wid))
-        tipo = "Wallpaper animado" if self.is_animated(w) else "Wallpaper estático"
-        extra = ""
-        if w.get("width") and w.get("height"):
-            extra = f"  •  {w['width']}×{w['height']}" + ("  •  em pé" if w.get("orientation") == "portrait" else "")
+        portrait = w.get("orientation") == "portrait"
+        if self.apply_device is not None:
+            o = self.main.config.data["monitor_layout"].get(self.apply_device, {}).get("orientation")
+            m = next((m for m in self.main.manager.monitors if m["device"] == self.apply_device), None)
+            portrait = (o == PORTRAIT) if o else bool(m and m["h"] > m["w"])
+        else:
+            portrait = False
+        self.preview.set_image(QPixmap(str(tf)) if tf.exists() else item.icon().pixmap(256, 160), portrait)
+        name = v3.readable_title(w.get("title", ""))
+        q = v3.quality_label(w.get("width"))
+        tipo = {"video": "Vídeo animado", "gif": "GIF animado", "image": "Imagem"}.get(w.get("kind"), "Wallpaper")
+        self.d_name.setText(name or f"Wallpaper {q}".strip())
+        size = human_size(int(w.get("size", 0))) if w.get("size") else ""
+        self.d_info.setText(tipo + (f", {size}" if size else ""))
+        fav = f"g:{wid}" in self.main.config.data["favorites"]
+        self.fav_btn.setText("Favorito" if fav else "Favoritar")
+        self.fav_btn.setIcon(v3.icon_pixmap("heart", v3.PANEL["danger"] if fav else v3.PANEL["text"]))
         baixado = self.local_path(wid).exists()
-        self.d_info.setText(tipo + extra)
-        self.d_format.set_value({"video": "Vídeo", "gif": "GIF", "image": "Imagem"}.get(w.get("kind"), "—"))
-        self.d_size.set_value(human_size(int(w.get("size", 0))) if w.get("size") else "—")
-        self.d_status.setVisible(baixado)
-        self.apply_btn.setText("Aplicar wallpaper" if baixado else "Baixar e aplicar")
+        if baixado:
+            self.chip_row.addWidget(self._chip("Baixado", True))
+        if w.get("width") and w.get("height"):
+            self.chip_row.addWidget(self._chip(f"{w['width']} × {w['height']}"))
+        if wid in self._in_use():
+            used_on = [self._mon_name(d) for d, pth in self.main.config.data["assignments"].items()
+                       if Path(pth).name == self.local_path(wid).name]
+            self.chip_row.addWidget(self._chip("Em uso no " + used_on[0] if len(used_on) == 1 else "Em uso"))
+        self.chip_row.addStretch(1)
+        target = self._mon_name(self.apply_device)
+        prefix = "Aplicar" if baixado else "Baixar e aplicar"
+        self.apply_btn.setText(f"{prefix} em {target}" if self.apply_device is None else f"{prefix} no {target}")
         self.dl_btn.setVisible(not baixado)
         busy = wid in self.downloading
         self.progress.setVisible(busy or self.publisher.busy)
@@ -2318,7 +2641,7 @@ class GalleryPage(QWidget):
         title = self.entries.get(wid, {}).get("title", wid)
         self.main.add_paths([str(dest)])
         if apply:
-            if self.main.manager.apply(None, str(dest.resolve())):
+            if self.main.manager.apply(self.apply_device, str(dest.resolve())):
                 self.main.statusBar().showMessage(f"Aplicado: {title}", 4000)
             else:
                 QMessageBox.warning(self, APP_NAME, "Baixou, mas não foi possível aplicar. Veja o log.")
@@ -2567,7 +2890,7 @@ class MainWindow(QMainWindow):
             favs.remove(key)
         else:
             favs.insert(0, key)
-            self.sounds.play("toggle")
+            self.sounds.play("fav")
         self.config.save()
         QTimer.singleShot(650, lambda: self.refresh_home(force=True))  # deixa a animacao do like terminar
 
@@ -3094,6 +3417,7 @@ class MainWindow(QMainWindow):
         if self.mon_selected not in [m["device"] for m in mons]:
             self.mon_selected = mons[0]["device"] if mons else None
         self.arrange.set_monitors(mons, self.mon_selected)
+        self.gallery.refresh_targets()
         clone = self.config.data["clone_mode"]
         self.target.setVisible(not clone)
         self.target_lbl.setVisible(not clone)
@@ -3390,7 +3714,7 @@ def main() -> int:
     for ttf in sorted((ASSETS / "fonts").glob("*.ttf")):
         if QFontDatabase.addApplicationFont(str(ttf)) < 0:
             log.warning("Fonte nao carregou: %s", ttf.name)
-    app.setFont(QFont("Inter", 10))
+    app.setFont(QFont("Manrope", 10))
     app.setApplicationName(APP_NAME)
     app.setQuitOnLastWindowClosed(False)
     app.setStyleSheet(STYLE + (GLASS_STYLE if glass_enabled() else ""))
