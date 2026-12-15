@@ -1,7 +1,17 @@
 {
   "version": 1,
-  "updated": "2026-12-15T23:04:01Z",
+  "updated": "2026-12-15T23:04:35Z",
   "wallpapers": [
+    {
+      "id": "omnryscgjhnacis-blindfold-live-wallpaper-1-2-prob4",
+      "title": "oMNRySCGjHnAciS Blindfold Live Wallpaper(1) 2 prob4",
+      "kind": "video",
+      "file": "wallpapers/omnryscgjhnacis-blindfold-live-wallpaper-1-2-prob4.mp4",
+      "thumb": "thumbs/omnryscgjhnacis-blindfold-live-wallpaper-1-2-prob4.png",
+      "size": 22987094,
+      "sha256": "7f56b7e37bd574b496851914db1c1165ed4b3bbffd04ca4cf0b620bb51271005",
+      "added": "2026-12-15T23:04:26Z"
+    },
     {
       "id": "xc4ilryycovk6js-hinata-hyuga-face-live-wallpaper-1-2-prob4",
       "title": "Xc4IlrYYcovK6Js Hinata Hyuga Face Live Wallpaper(1) 2 prob4",
