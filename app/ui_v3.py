@@ -1271,7 +1271,7 @@ class PillNav(QWidget):
         bar = self._bar()
         widths = [fm.horizontalAdvance(t) + 32 for t in self.labels]
         total = sum(widths) + 6 * (len(widths) - 1)
-        x = bar.right() - 8 - total
+        x = bar.center().x() - total / 2
         out = []
         for w in widths:
             out.append(QRectF(x, bar.top() + 8, w, bar.height() - 16))
@@ -1280,7 +1280,7 @@ class PillNav(QWidget):
 
     def _needs_collapse(self) -> bool:
         pills = self._pills()
-        return bool(pills) and pills[0].left() < self._bar().left() + 230
+        return bool(pills) and pills[0].left() < self._bar().left() + 150
 
     def _ind_pos(self):
         pills = self._pills()
@@ -1333,7 +1333,7 @@ class PillNav(QWidget):
 
     def mouseMoveEvent(self, e) -> None:
         h = self._hit(e.position())
-        logo = QRectF(self._bar().left(), self._bar().top(), 220, self._bar().height()).contains(e.position())
+        logo = QRectF(self._bar().left(), self._bar().top(), 140, self._bar().height()).contains(e.position())
         self.setCursor(Qt.PointingHandCursor if h != -1 or logo else Qt.ArrowCursor)
         if h != self.hover:
             self.hover = h
@@ -1355,7 +1355,7 @@ class PillNav(QWidget):
                 a = m.addAction(("●  " if i == self.current else "    ") + t)
                 a.triggered.connect(lambda _=False, i=i: (self.select(i), self.navigate.emit(i)))
             m.exec(self.mapToGlobal(self._burger().bottomLeft().toPoint()))
-        elif self.logo_cb and QRectF(self._bar().left(), self._bar().top(), 220,
+        elif self.logo_cb and QRectF(self._bar().left(), self._bar().top(), 140,
                                      self._bar().height()).contains(e.position()):
             self.logo_cb()
 
@@ -1382,15 +1382,16 @@ class PillNav(QWidget):
         p.setPen(QPen(QColor(255, 255, 255, 26), 1))
         p.drawPath(path)
         # logo
-        lr = QRectF(bar.left() + 10, bar.center().y() - 18, 36, 36)
+        lr = QRectF(bar.left() + 12, bar.center().y() - 12, 24, 24)
         if self.logo and not self.logo.isNull():
             p.drawPixmap(lr.toRect(), self.logo.scaled(72, 72, Qt.KeepAspectRatio, Qt.SmoothTransformation))
         bf = QFont(self.item_font)
-        bf.setPointSizeF(11.5)
+        bf.setPointSizeF(8.5)
         bf.setWeight(QFont.Black)
+        bf.setLetterSpacing(QFont.AbsoluteSpacing, 0.6)
         p.setFont(bf)
         p.setPen(QColor("#F4F4F6"))
-        p.drawText(QRectF(lr.right() + 10, bar.top(), 200, bar.height()), Qt.AlignVCenter | Qt.AlignLeft,
+        p.drawText(QRectF(lr.right() + 8, bar.top(), 130, bar.height()), Qt.AlignVCenter | Qt.AlignLeft,
                    "SOUZA PAPER")
         p.setFont(self.item_font)
         if self.collapsed:
