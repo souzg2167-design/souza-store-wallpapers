@@ -24,7 +24,7 @@ from datetime import datetime
 from PySide6.QtCore import QObject, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QColor, QFont, QIcon, QFontMetricsF, QGuiApplication, QImage, QLinearGradient, QPainter, QPainterPath,
                            QPen, QPixmap, QRegion)
-from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
+from PySide6.QtWidgets import (QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
                                QScrollArea, QSlider, QVBoxLayout, QWidget)
 
 import ui_v3 as v3
@@ -1021,75 +1021,98 @@ class PersonalizePage(QWidget):
         mv.addWidget(self.preview, 1)
         root.addWidget(mid, 1)
 
-        # ---------- 2. o que mostrar + 3. visual ----------
+        # ---------- 2. o que mostrar + 3. visual (duas abas, uma de cada vez) ----------
+        from PySide6.QtWidgets import QStackedWidget
         right = QFrame(objectName="card")
-        right.setFixedWidth(400)
+        right.setFixedWidth(380)
         rv = QVBoxLayout(right)
-        rv.setContentsMargins(20, 18, 12, 16)
-        rv.setSpacing(0)
-        area = QScrollArea()
-        area.setWidgetResizable(True)
-        area.setFrameShape(QFrame.NoFrame)
-        area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        area.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
-        box = QWidget()
-        bv = QVBoxLayout(box)
-        bv.setContentsMargins(0, 0, 16, 0)
-        bv.setSpacing(0)
-        bv.addWidget(step(2, "O que mostrar", "Ligue o que quer ver na tela"))
-        bv.addSpacing(6)
+        rv.setContentsMargins(20, 18, 20, 16)
+        rv.setSpacing(12)
+        seg = QHBoxLayout()
+        seg.setSpacing(0)
+        self.right_stack = QStackedWidget()
+        sgrp = QButtonGroup(self)
+        for i, (num, label) in enumerate((("2", "O que mostrar"), ("3", "Visual"))):
+            b = QPushButton(f"{num}   {label}", checkable=True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setFixedHeight(42)
+            rad = "border-top-left-radius: 21px; border-bottom-left-radius: 21px;" if i == 0 else \
+                "border-top-right-radius: 21px; border-bottom-right-radius: 21px;"
+            b.setStyleSheet("QPushButton { background: rgba(255,255,255,0.06); border: none; %s font-size: 13px;"
+                            " font-weight: 700; color: rgba(238,241,248,0.7); }"
+                            "QPushButton:checked { background: %s; color: white; }" % (rad, QColor(v3.ACCENT).name()))
+            b.setChecked(i == 0)
+            b.clicked.connect(lambda _c=False, n=i: (self.right_stack.setCurrentIndex(n),
+                                                     v3.animate_page(self.right_stack.widget(n))))
+            sgrp.addButton(b)
+            seg.addWidget(b, 1)
+        rv.addLayout(seg)
+        rv.addWidget(self.right_stack, 1)
+
+        # aba 2: blocos grandes, clique liga/desliga
+        show = QWidget()
+        bv = QVBoxLayout(show)
+        bv.setContentsMargins(0, 4, 0, 0)
+        bv.setSpacing(10)
+        hint = QLabel("Toque para ligar ou desligar", objectName="muted")
+        hint.setStyleSheet("font-size: 12px; background: transparent;")
+        bv.addWidget(hint)
         icons = {"day": "📅", "clock": "🕒", "media": "🎵", "viz": "📊", "weather": "⛅", "system": "💻",
                  "recycle": "🗑️", "calendar": "🗓️", "note": "📝"}
+        grid = QGridLayout()
+        grid.setSpacing(8)
         self.toggles = {}
-        self.city = QLineEdit(cfg["city"], placeholderText="Sua cidade. Ex.: São Paulo")
-        self.city.setFixedHeight(38)
-        self.city.editingFinished.connect(self._city_done)
-        self.note = QLineEdit(cfg.get("note", ""), placeholderText="Texto da nota. Ex.: Treino às 19h")
-        self.note.setFixedHeight(38)
-        self.note.textChanged.connect(self._note_changed)
-        self.extra = {"weather": self.city, "note": self.note}
+        n = 0
         for kind, (name, _desc, _sz) in KINDS.items():
             if kind in HIDDEN_KINDS:
                 continue
-            row = QWidget(objectName="wrow")
-            row.setStyleSheet("QWidget#wrow { background: transparent; border-bottom: 1px solid rgba(255,255,255,0.07); }")
-            h = QHBoxLayout(row)
-            h.setContentsMargins(0, 7, 0, 7)
-            h.setSpacing(10)
-            ic = QLabel(icons.get(kind, "•"))
-            ic.setFixedSize(30, 30)
-            ic.setAlignment(Qt.AlignCenter)
-            ic.setStyleSheet("background: rgba(255,255,255,0.07); border-radius: 9px; font-size: 15px; border: none;")
-            h.addWidget(ic)
-            a = QLabel(name)
-            a.setStyleSheet("font-size: 14px; font-weight: 600; background: transparent; border: none;")
-            h.addWidget(a, 1)
-            tg = v3.Toggle(False)
-            tg.toggled.connect(lambda c, k=kind: self._set_item(k, on=c))
-            h.addWidget(tg)
-            bv.addWidget(row)
-            self.toggles[kind] = tg
-            if kind in self.extra:
-                holder = QWidget(objectName="xholder")
-                holder.setStyleSheet("QWidget#xholder { background: transparent; }")
-                hl = QHBoxLayout(holder)
-                hl.setContentsMargins(40, 6, 0, 8)
-                hl.addWidget(self.extra[kind])
-                bv.addWidget(holder)
-                self.extra[kind] = holder
-        bv.addSpacing(18)
-        bv.addWidget(step(3, "Visual", "Letra, cor e detalhes"))
-        bv.addSpacing(10)
+            t = QPushButton(f"{icons.get(kind, '•')}   {name}", checkable=True)
+            t.setCursor(Qt.PointingHandCursor)
+            t.setFixedHeight(54)
+            t.setStyleSheet("QPushButton { text-align: left; padding-left: 14px; border-radius: 14px;"
+                            " background: rgba(255,255,255,0.05); border: 2px solid transparent;"
+                            " font-size: 13px; font-weight: 600; color: rgba(238,241,248,0.75); }"
+                            "QPushButton:hover { background: rgba(255,255,255,0.09); }"
+                            "QPushButton:checked { background: rgba(255,255,255,0.12); color: white;"
+                            " border: 2px solid %s; }" % QColor(v3.ACCENT).name())
+            t.toggled.connect(lambda c, k=kind: self._set_item(k, on=c))
+            grid.addWidget(t, n // 2, n % 2)
+            self.toggles[kind] = t
+            n += 1
+        bv.addLayout(grid)
+        self.city = QLineEdit(cfg["city"], placeholderText="Sua cidade (para o Clima). Ex.: São Paulo")
+        self.city.setFixedHeight(40)
+        self.city.editingFinished.connect(self._city_done)
+        self.note = QLineEdit(cfg.get("note", ""), placeholderText="Texto da Nota. Ex.: Treino às 19h")
+        self.note.setFixedHeight(40)
+        self.note.textChanged.connect(self._note_changed)
+        self.extra = {"weather": self.city, "note": self.note}
+        for e in (self.city, self.note):
+            e.setStyleSheet("QLineEdit { background: rgba(0,0,0,0.28); border: 1px solid rgba(255,255,255,0.10);"
+                            " border-radius: 12px; padding: 0 12px; font-size: 13px; }"
+                            "QLineEdit:focus { border: 1px solid %s; }" % QColor(v3.ACCENT).name())
+        bv.addSpacing(4)
+        bv.addWidget(self.city)
+        bv.addWidget(self.note)
+        bv.addStretch(1)
+        self.right_stack.addWidget(show)
+
+        # aba 3: visual
+        vis = QWidget()
+        bv = QVBoxLayout(vis)
+        bv.setContentsMargins(0, 4, 0, 0)
+        bv.setSpacing(0)
+        bv.addSpacing(6)
 
         def opt_row(label: str) -> QHBoxLayout:
             h = QHBoxLayout()
             h.setSpacing(6)
             lb = QLabel(label, objectName="muted")
-            lb.setFixedWidth(84)
-            lb.setStyleSheet("font-size: 12px; font-weight: 600; background: transparent;")
-            h.addWidget(lb)
+            lb.setStyleSheet("font-size: 13px; font-weight: 700; background: transparent;")
+            bv.addWidget(lb)
+            bv.addSpacing(6)
             bv.addLayout(h)
-            bv.addSpacing(8)
+            bv.addSpacing(18)
             return h
 
         h = opt_row("Letra")
@@ -1137,9 +1160,7 @@ class PersonalizePage(QWidget):
         self.opacity.valueChanged.connect(lambda v: self._set("opacity", v))
         h.addWidget(self.opacity, 1)
         bv.addStretch(1)
-        area.setWidget(box)
-        rv.addWidget(area, 1)
-        rv.addSpacing(12)
+        self.right_stack.addWidget(vis)
         self.apply_btn = QPushButton("  Aplicar na área de trabalho", objectName="primary")
         self.apply_btn.setIcon(QIcon(v3.icon_pixmap("monitor", "#FFFFFF", 16)))
         self.apply_btn.setFixedHeight(52)
@@ -1187,7 +1208,6 @@ class PersonalizePage(QWidget):
         for kind, tg in self.toggles.items():
             tg.blockSignals(True)
             tg.setChecked(lay[kind]["on"])
-            tg._set_x(tg._travel if lay[kind]["on"] else 0)
             tg.blockSignals(False)
         for kind, holder in self.extra.items():
             holder.setVisible(lay[kind]["on"])
