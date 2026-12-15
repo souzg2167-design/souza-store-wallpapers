@@ -10,7 +10,7 @@ from PySide6.QtCore import (QElapsedTimer, QEasingCurve, QPointF, QRectF, QSize,
                             QVariantAnimation, Signal)
 from PySide6.QtGui import (QRadialGradient, QTransform, QColor, QFont, QLinearGradient, QPainter, QPainterPath,
                            QPen, QPixmap)
-from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout,
+from PySide6.QtWidgets import (QAbstractButton, QCheckBox, QFrame, QGridLayout, QHBoxLayout,
                                QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
 ACCENT = QColor("#4C82FF")
@@ -1931,4 +1931,130 @@ class MonitorStage(QWidget):
         p.setBrush(frame)
         p.drawRoundedRect(neck, 3, 3)
         p.drawRoundedRect(QRectF(r.center().x() - 54, neck.bottom() - 1, 108, 6), 3, 3)
+        p.end()
+
+
+# ---------------------------------------------------------------------------
+# Interruptor animado (liga/desliga) - "double bounce" do Transitions.dev
+# ---------------------------------------------------------------------------
+class Toggle(QCheckBox):
+    """QCheckBox desenhado como interruptor. A bolinha passa um pouco do fim,
+    volta e assenta (350 ms, cubic-bezier(.34,1.35,.64,1)); a cor do trilho troca na hora."""
+
+    W, H, PAD = 44, 26, 3
+
+    def __init__(self, checked: bool = False, parent=None):
+        super().__init__(parent)
+        self.setChecked(checked)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFixedSize(self.W, self.H)
+        self._travel = self.W - self.H
+        self._x = float(self._travel if checked else 0)
+        self.anim = QVariantAnimation(self, duration=350)
+        self.anim.valueChanged.connect(self._set_x)
+        self.toggled.connect(self._animate)
+
+    def _set_x(self, v) -> None:
+        self._x = float(v)
+        self.update()
+
+    def _animate(self, on: bool) -> None:
+        t, ov1 = float(self._travel), 1.5
+        self.anim.stop()
+        if on:
+            self.anim.setKeyValueAt(0, 0.0)
+            self.anim.setKeyValueAt(0.55, t + ov1)
+            self.anim.setKeyValueAt(0.8, t)
+            self.anim.setKeyValueAt(1, t)
+        else:
+            self.anim.setKeyValueAt(0, t)
+            self.anim.setKeyValueAt(0.55, -ov1)
+            self.anim.setKeyValueAt(0.8, 0.0)
+            self.anim.setKeyValueAt(1, 0.0)
+        curve = QEasingCurve(QEasingCurve.BezierSpline)
+        curve.addCubicBezierSegment(QPointF(0.34, 1.35), QPointF(0.64, 1.0), QPointF(1, 1))
+        self.anim.setEasingCurve(curve)
+        self.anim.start()
+
+    def sizeHint(self) -> QSize:
+        return QSize(self.W, self.H)
+
+    def hitButton(self, pos) -> bool:
+        return self.rect().contains(pos)
+
+    def paintEvent(self, _e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        on = self.isChecked()
+        track = QColor(ACCENT) if on else QColor(255, 255, 255, 38)
+        if not self.isEnabled():
+            track.setAlpha(90)
+        p.setPen(Qt.NoPen)
+        p.setBrush(track)
+        p.drawRoundedRect(QRectF(0, 0, self.W, self.H), self.H / 2, self.H / 2)
+        d = self.H - 2 * self.PAD
+        p.setBrush(QColor(0, 0, 0, 50))
+        p.drawEllipse(QRectF(self.PAD + self._x, self.PAD + 1.2, d, d))
+        p.setBrush(QColor("#FFFFFF"))
+        p.drawEllipse(QRectF(self.PAD + self._x, self.PAD, d, d))
+        p.end()
+
+
+class ThemeCard(QAbstractButton):
+    """Cartao de tema com previa em degrade; selecionado ganha anel e check."""
+
+    def __init__(self, key: str, label: str, c1: str, c2: str, accent: str | None, parent=None):
+        super().__init__(parent)
+        self.key, self.label, self.c1, self.c2, self.accent = key, label, c1, c2, accent
+        self.setCheckable(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setMinimumSize(120, 74)
+        self.setMaximumHeight(80)
+        self._hover = False
+
+    def enterEvent(self, e) -> None:
+        self._hover = True
+        self.update()
+
+    def leaveEvent(self, e) -> None:
+        self._hover = False
+        self.update()
+
+    def sizeHint(self) -> QSize:
+        return QSize(150, 76)
+
+    def paintEvent(self, _e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(3, 3, -3, -3)
+        g = QLinearGradient(r.topLeft(), r.bottomRight())
+        g.setColorAt(0, QColor(self.c1))
+        g.setColorAt(1, QColor(self.c2))
+        path = QPainterPath()
+        path.addRoundedRect(r, 14, 14)
+        p.fillPath(path, g)
+        if self.accent:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(self.accent))
+            p.drawEllipse(QPointF(r.right() - 16, r.top() + 16), 6, 6)
+        if self._hover and not self.isChecked():
+            p.fillPath(path, QColor(255, 255, 255, 18))
+        sh = QLinearGradient(0, r.bottom() - 34, 0, r.bottom())
+        sh.setColorAt(0, QColor(0, 0, 0, 0))
+        sh.setColorAt(1, QColor(0, 0, 0, 120))
+        p.fillPath(path, sh)
+        f = _font(self, 9.5, True)
+        p.setFont(f)
+        p.setPen(QColor("#FFFFFF"))
+        p.drawText(r.adjusted(11, 0, -8, -9), Qt.AlignLeft | Qt.AlignBottom, self.label)
+        if self.isChecked():
+            p.setPen(QPen(QColor("#FFFFFF"), 2.2))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(r.adjusted(-1.5, -1.5, 1.5, 1.5), 15, 15)
+            c = QPointF(r.left() + 16, r.top() + 16)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor("#FFFFFF"))
+            p.drawEllipse(c, 9, 9)
+            p.setPen(QPen(QColor("#0E1120"), 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.drawPolyline([c + QPointF(-4, 0), c + QPointF(-1, 3), c + QPointF(4, -3)])
         p.end()

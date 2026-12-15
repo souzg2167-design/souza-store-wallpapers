@@ -31,7 +31,7 @@ except ImportError:  # sem o modulo: cai no caminho por CPU (mais pesado, mas fu
 from PySide6.QtNetwork import (QLocalServer, QLocalSocket, QNetworkAccessManager,
                                QNetworkReply, QNetworkRequest)
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox,
-                               QDialog, QFileDialog, QFormLayout, QFrame, QGridLayout,
+                               QDialog, QFileDialog, QFrame, QGridLayout,
                                QHBoxLayout, QLabel, QLineEdit, QListView,
                                QListWidget, QListWidgetItem, QMainWindow, QMenu, QStyle, QStyledItemDelegate,
                                QMessageBox, QPlainTextEdit, QProgressBar, QProgressDialog, QScrollArea, QPushButton, QSlider,
@@ -61,7 +61,7 @@ def load_web() -> bool:
     return QWebEngineView is not None
 
 APP_NAME = "SouzaPaper"
-APP_VERSION = "4.2.1"
+APP_VERSION = "4.3.0"
 SERVER_NAME = "SouzaPaper-singleton"
 APP_DIR = Path(os.environ.get("APPDATA", Path.home())) / APP_NAME
 THUMB_DIR = APP_DIR / "thumbs"
@@ -3481,115 +3481,260 @@ class MainWindow(QMainWindow):
 
     # ---------- settings ----------
     def _build_settings(self) -> QWidget:
+        """Ajustes organizados: menu de categorias a esquerda e um card por secao."""
         page = QWidget(objectName="page")
-        v = QVBoxLayout(page)
-        v.setContentsMargins(24, 20, 24, 16)
-        v.addWidget(QLabel("Configurações", objectName="h1"))
-        card = QFrame(objectName="card")
-        form = QFormLayout(card)
-        form.setContentsMargins(18, 18, 18, 18)
-        form.setVerticalSpacing(14)
+        root = QHBoxLayout(page)
+        root.setContentsMargins(24, 20, 24, 16)
+        root.setSpacing(16)
         d = self.config.data
 
+        nav = QFrame(objectName="card")
+        nav.setFixedWidth(236)
+        nv = QVBoxLayout(nav)
+        nv.setContentsMargins(14, 18, 14, 18)
+        nv.setSpacing(4)
+        t = QLabel("Ajustes", objectName="h1")
+        t.setContentsMargins(8, 0, 0, 10)
+        nv.addWidget(t)
+
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.NoFrame)
+        area.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
+        body = QWidget()
+        bv = QVBoxLayout(body)
+        bv.setContentsMargins(0, 8, 6, 8)
+        bv.setSpacing(18)
+        area.setWidget(body)
+        root.addWidget(nav)
+        root.addWidget(area, 1)
+        self._set_sections = []
+        self._set_nav = []
+
+        def section(icon: str, title: str, desc: str) -> QVBoxLayout:
+            card = QFrame(objectName="card")
+            cv = QVBoxLayout(card)
+            cv.setContentsMargins(24, 20, 24, 14)
+            cv.setSpacing(0)
+            h = QLabel(title)
+            h.setStyleSheet("font-size: 19px; font-weight: 800; background: transparent;")
+            cv.addWidget(h)
+            sub = QLabel(desc, objectName="muted")
+            sub.setStyleSheet("font-size: 12px; background: transparent;")
+            cv.addWidget(sub)
+            cv.addSpacing(8)
+            bv.addWidget(card)
+            idx = len(self._set_sections)
+            self._set_sections.append(card)
+            b = QPushButton(title, objectName="setnav", checkable=True)
+            b.setIcon(QIcon(v3.icon_pixmap(icon, "#C9D0E4", 16)))
+            b.setFixedHeight(42)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setStyleSheet("QPushButton#setnav { text-align: left; padding: 0 14px; border-radius: 14px; "
+                            "background: transparent; color: #AEB7CF; font-weight: 600; } "
+                            "QPushButton#setnav:hover { background: rgba(255,255,255,0.06); } "
+                            "QPushButton#setnav:checked { background: #EEF1F8; color: #0E1120; }")
+            b.clicked.connect(lambda _c=False, k=idx: self._settings_go(k))
+            nv.addWidget(b)
+            self._set_nav.append(b)
+            return cv
+
+        def row(cv: QVBoxLayout, title: str, desc: str, widget: QWidget = None, last: bool = False) -> QHBoxLayout:
+            w = QWidget()
+            w.setStyleSheet("QWidget#setrow { background: transparent; border-bottom: %s; }"
+                            % ("none" if last else "1px solid rgba(255,255,255,0.07)"))
+            w.setObjectName("setrow")
+            h = QHBoxLayout(w)
+            h.setContentsMargins(0, 12, 0, 12)
+            h.setSpacing(16)
+            tv = QVBoxLayout()
+            tv.setSpacing(2)
+            a = QLabel(title)
+            a.setStyleSheet("font-size: 14px; font-weight: 600; background: transparent; border: none;")
+            tv.addWidget(a)
+            if desc:
+                b = QLabel(desc, objectName="muted", wordWrap=True)
+                b.setStyleSheet("font-size: 12px; background: transparent; border: none;")
+                tv.addWidget(b)
+            h.addLayout(tv, 1)
+            if widget is not None:
+                h.addWidget(widget, 0, Qt.AlignVCenter)
+            cv.addWidget(w)
+            return h
+
+        def slider(sl: QSlider, lbl: QLabel) -> QWidget:
+            box = QWidget()
+            box.setStyleSheet("background: transparent; border: none;")
+            box.setFixedWidth(320)
+            h = QHBoxLayout(box)
+            h.setContentsMargins(0, 0, 0, 0)
+            h.addWidget(sl, 1)
+            lbl.setFixedWidth(42)
+            lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            h.addWidget(lbl)
+            return box
+
+        def toggle(key: str, apply: bool = False) -> v3.Toggle:
+            tg = v3.Toggle(bool(d[key]))
+            tg.toggled.connect(lambda c: self.set_opt(key, c, apply))
+            return tg
+
+        # ---------- Aparencia ----------
+        cv = section("sparkle", "Aparência", "Tema, cores e efeitos do app")
+        cap = QLabel("TEMA", objectName="muted")
+        cap.setStyleSheet("font-size: 11px; font-weight: 800; letter-spacing: 1px; background: transparent;")
+        cv.addSpacing(8)
+        cv.addWidget(cap)
+        cv.addSpacing(8)
+        grid = QGridLayout()
+        grid.setSpacing(10)
+        self.scene_cards = []
+        opts = [("", "Nenhum", "#1F2439", "#0E1120")] + [(k, sc[0], sc[2], sc[3]) for k, sc in SCENES.items()]
+        for n, (key, label, c1, c2) in enumerate(opts):
+            card = v3.ThemeCard(key, label, c1, c2, SCENES[key][1] if key else None)
+            card.setChecked(d.get("scene", "") == key)
+            card.clicked.connect(lambda _c=False, k=key: self._pick_scene(k))
+            grid.addWidget(card, n // 5, n % 5)
+            self.scene_cards.append(card)
+        cv.addLayout(grid)
+        cv.addSpacing(6)
+        self.theme_box = v3.Swatches([(k, lbl, c) for k, (lbl, c) in ACCENTS.items()],
+                                     d["theme"] if d["theme"] in ACCENTS else "azul")
+        self.theme_box.picked.connect(lambda key: (self.set_opt("theme", key), self.apply_theme()))
+        self.theme_box.setStyleSheet("background: transparent;")
+        row(cv, "Cor principal", "Usada quando nenhum tema está ativo", self.theme_box)
+        row(cv, "Efeito de vidro", "Janela translúcida (reinicie o app para aplicar)",
+            toggle("transparency"), last=True)
+
+        # ---------- Wallpaper ----------
+        cv = section("monitor", "Wallpaper", "Som e encaixe dos wallpapers animados")
         self.vol = QSlider(Qt.Horizontal, minimum=0, maximum=100, value=d["volume"])
         self.vol_lbl = QLabel(f"{d['volume']}%")
         self.vol.valueChanged.connect(self.on_volume)
-        row = QHBoxLayout()
-        row.addWidget(self.vol, 1)
-        row.addWidget(self.vol_lbl)
-        form.addRow("Volume", row)
-
-        self.mute_cb = QCheckBox("Sem som", checked=d["muted"])
+        row(cv, "Volume dos wallpapers", "Som dos vídeos animados", slider(self.vol, self.vol_lbl))
+        self.mute_cb = v3.Toggle(bool(d["muted"]))
         self.mute_cb.toggled.connect(lambda c: self.set_opt("muted", c, True))
-        form.addRow("Áudio", self.mute_cb)
-
+        row(cv, "Sem som", "Silencia todos os wallpapers", self.mute_cb)
         self.fit = QComboBox()
         for k, label in FIT_MODES.items():
             self.fit.addItem(label, k)
-        self.fit.setCurrentIndex(self.fit.findData(d["fit_mode"]))
+        self.fit.hide()  # guarda o valor; a escolha visivel sao os botoes abaixo
+        self.fit.setCurrentIndex(max(0, self.fit.findData(d["fit_mode"])))
+        fit_box = QWidget(objectName="sbox")
+        fit_box.setStyleSheet("QWidget#sbox { background: transparent; }")
+        fh = QHBoxLayout(fit_box)
+        fh.setContentsMargins(0, 0, 0, 0)
+        fh.setSpacing(6)
+        fit_btns = []
+        for n, (k, label) in enumerate(FIT_MODES.items()):
+            b = QPushButton(label.split(" (")[0], checkable=True)
+            b.setToolTip(label)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setFixedHeight(34)
+            b.setStyleSheet("QPushButton { border-radius: 17px; padding: 0 14px; font-size: 12px; }"
+                            "QPushButton:checked { background: #EEF1F8; color: #0E1120; }")
+            b.setChecked(n == self.fit.currentIndex())
+            b.clicked.connect(lambda _c=False, i=n: self.fit.setCurrentIndex(i))
+            fh.addWidget(b)
+            fit_btns.append(b)
+        self.fit.currentIndexChanged.connect(
+            lambda i: [b.setChecked(j == i) for j, b in enumerate(fit_btns)])
         self.fit.currentIndexChanged.connect(lambda _: self.set_opt("fit_mode", self.fit.currentData(), True))
         self.fit.currentIndexChanged.connect(
             lambda _: self.pos_fit.setCurrentIndex(self.pos_fit.findData(self.fit.currentData())))
-        form.addRow("Ajuste", self.fit)
+        row(cv, "Ajuste na tela", "Como o wallpaper preenche o monitor", fit_box, last=True)
 
-        self.theme_box = v3.Swatches([(k, lbl, c) for k, (lbl, c) in ACCENTS.items()],
-                                     d["theme"] if d["theme"] in ACCENTS else "vermelho")
-        self.theme_box.picked.connect(lambda key: (self.set_opt("theme", key), self.apply_theme()))
-        form.addRow("Cor do app", self.theme_box)
-        self.scene_box = QComboBox()
-        self.scene_box.addItem("Nenhum (só a cor)", "")
-        for k, sc in SCENES.items():
-            self.scene_box.addItem(sc[0], k)
-        self.scene_box.setCurrentIndex(max(0, self.scene_box.findData(d.get("scene", ""))))
-        self.scene_box.currentIndexChanged.connect(
-            lambda _i: (self.set_opt("scene", self.scene_box.currentData()), self.apply_theme()))
-        form.addRow("Tema", self.scene_box)
-
-        snd = QCheckBox("Sons da interface", checked=d["ui_sounds"])
-        snd.toggled.connect(lambda c: self.set_opt("ui_sounds", c))
+        # ---------- Sons ----------
+        cv = section("heart", "Sons", "Sons suaves da interface")
+        row(cv, "Sons da interface", "Cliques, favoritos e avisos", toggle("ui_sounds"))
         self.snd_vol = QSlider(Qt.Horizontal, minimum=0, maximum=100, value=d["ui_sound_volume"])
+        snd_lbl = QLabel(f"{d['ui_sound_volume']}%")
         self.snd_vol.valueChanged.connect(lambda val: (self.config.data.__setitem__("ui_sound_volume", val),
-                                                       self.sounds.apply_volume()))
+                                                       snd_lbl.setText(f"{val}%"), self.sounds.apply_volume()))
         self.snd_vol.sliderReleased.connect(lambda: (self.config.save(), self.sounds.play("click")))
-        srow = QHBoxLayout()
-        srow.addWidget(snd)
-        srow.addWidget(self.snd_vol, 1)
-        form.addRow("Sons", srow)
+        row(cv, "Volume dos sons", "", slider(self.snd_vol, snd_lbl), last=True)
 
-        glass = QCheckBox("Efeito de transparência (vidro) — reinicie o app para aplicar",
-                          checked=d["transparency"])
-        glass.toggled.connect(lambda c: self.set_opt("transparency", c))
-        form.addRow("Visual", glass)
+        # ---------- Desempenho ----------
+        cv = section("sparkle", "Desempenho", "Pausa o wallpaper para não pesar em jogos")
+        row(cv, "Pausar com jogo ou app em tela cheia", "Recomendado para jogar sem perder FPS",
+            toggle("pause_on_fullscreen"))
+        row(cv, "Pausar com janela maximizada", "Também pausa quando a janela em foco está maximizada",
+            toggle("pause_on_maximized"))
+        row(cv, "Pausar na bateria", "Economiza energia no notebook", toggle("pause_on_battery"), last=True)
 
-        fs = QCheckBox("Pausar o monitor com jogo/app em tela cheia", checked=d["pause_on_fullscreen"])
-        fs.toggled.connect(lambda c: self.set_opt("pause_on_fullscreen", c))
-        form.addRow("Desempenho", fs)
-        mx = QCheckBox("Pausar também quando a janela em foco está maximizada", checked=d["pause_on_maximized"])
-        mx.toggled.connect(lambda c: self.set_opt("pause_on_maximized", c))
-        form.addRow("", mx)
-        bat = QCheckBox("Pausar quando o notebook estiver na bateria", checked=d["pause_on_battery"])
-        bat.toggled.connect(lambda c: self.set_opt("pause_on_battery", c))
-        form.addRow("", bat)
-
-        self.auto_cb = QCheckBox("Iniciar com o Windows", checked=autostart_enabled())
+        # ---------- Inicializacao ----------
+        cv = section("home", "Inicialização", "Como o app abre e fecha")
+        self.auto_cb = v3.Toggle(autostart_enabled())
         self.auto_cb.toggled.connect(self.on_autostart)
-        form.addRow("Inicialização", self.auto_cb)
-        smin = QCheckBox("Iniciar minimizado na bandeja", checked=d["start_minimized"])
-        smin.toggled.connect(lambda c: self.set_opt("start_minimized", c))
-        form.addRow("", smin)
-        tray = QCheckBox("Fechar a janela mantém rodando na bandeja", checked=d["minimize_to_tray"])
-        tray.toggled.connect(lambda c: self.set_opt("minimize_to_tray", c))
-        form.addRow("Janela", tray)
+        row(cv, "Iniciar com o Windows", "Os wallpapers voltam sozinhos ao ligar o PC", self.auto_cb)
+        row(cv, "Iniciar minimizado", "Abre direto na bandeja, sem mostrar a janela", toggle("start_minimized"))
+        row(cv, "Fechar mantém na bandeja", "O X esconde a janela e os wallpapers continuam",
+            toggle("minimize_to_tray"), last=True)
 
-        lic_row = QHBoxLayout()
-        self.lic_label = QLabel(self.license_text(), objectName="muted")
-        lic_row.addWidget(self.lic_label, 1)
+        # ---------- Conta ----------
+        cv = section("heart", "Conta e licença", "Sua key e o modo administrador da galeria")
         lic_btn = QPushButton("Trocar key")
         lic_btn.clicked.connect(self.change_key)
-        lic_row.addWidget(lic_btn)
-        form.addRow("Licença", lic_row)
-
-        adm_row = QHBoxLayout()
-        self.adm_label = QLabel("", objectName="muted", wordWrap=True)
-        adm_row.addWidget(self.adm_label, 1)
+        h = row(cv, "Licença", "", lic_btn)
+        self.lic_label = QLabel(self.license_text(), objectName="muted", wordWrap=True)
+        self.lic_label.setStyleSheet("font-size: 12px; background: transparent; border: none;")
+        h.itemAt(0).layout().addWidget(self.lic_label)
         self.adm_btn = QPushButton("")
         self.adm_btn.clicked.connect(self.toggle_admin)
-        adm_row.addWidget(self.adm_btn)
-        form.addRow("Galeria", adm_row)
-        upd_btn = QPushButton(f"Procurar atualização (versão {APP_VERSION})")
-        upd_btn.clicked.connect(lambda: self.updater.check(manual=True))
-        form.addRow("Atualização", upd_btn)
+        h = row(cv, "Galeria", "", self.adm_btn, last=True)
+        self.adm_label = QLabel("", objectName="muted", wordWrap=True)
+        self.adm_label.setStyleSheet("font-size: 12px; background: transparent; border: none;")
+        h.itemAt(0).layout().addWidget(self.adm_label)
         self._sync_admin_row()
 
-        folder = QPushButton("Abrir pasta de dados e logs")
+        # ---------- Atualizacoes ----------
+        cv = section("download", "Atualizações e dados", "Versão, pasta de dados e sistema")
+        upd_btn = QPushButton("Procurar atualização")
+        upd_btn.clicked.connect(lambda: self.updater.check(manual=True))
+        row(cv, "Atualização", f"Você está na versão {APP_VERSION}", upd_btn)
+        folder = QPushButton("Abrir pasta")
         folder.clicked.connect(lambda: os.startfile(str(APP_DIR)))
-        form.addRow("Dados", folder)
+        row(cv, "Dados e logs", "Configurações, miniaturas e registros do app", folder)
         build = sys.getwindowsversion().build
-        form.addRow("Sistema", QLabel(f"Windows {'11' if build >= 22000 else '10'} (build {build})",
-                                      objectName="muted"))
-        v.addWidget(card)
-        v.addStretch(1)
+        row(cv, "Sistema", f"Windows {'11' if build >= 22000 else '10'} (build {build})", None, last=True)
+        bv.addStretch(1)
+
+        nv.addStretch(1)
+        self._set_area = area
+        self._set_nav[0].setChecked(True)
+        area.verticalScrollBar().valueChanged.connect(self._settings_scrolled)
         return page
+
+    def _settings_go(self, k: int) -> None:
+        """Rola suave ate a secao escolhida."""
+        bar = self._set_area.verticalScrollBar()
+        target = min(bar.maximum(), self._set_sections[k].y() - 8)
+        anim = QVariantAnimation(self, startValue=bar.value(), endValue=max(0, target), duration=420)
+        anim.setEasingCurve(QEasingCurve.OutCubic)
+        anim.valueChanged.connect(lambda v: bar.setValue(int(v)))
+        anim.start(QVariantAnimation.DeleteWhenStopped)
+        self._set_anim = anim
+        for i, b in enumerate(self._set_nav):
+            b.setChecked(i == k)
+
+    def _settings_scrolled(self, v: int) -> None:
+        if getattr(self, "_set_anim", None) and self._set_anim.state() == QVariantAnimation.Running:
+            return
+        bar = self._set_area.verticalScrollBar()
+        k = 0
+        for i, sec in enumerate(self._set_sections):
+            if sec.y() - 40 <= v:
+                k = i
+        if v >= bar.maximum() - 2:
+            k = len(self._set_sections) - 1
+        for i, b in enumerate(self._set_nav):
+            b.setChecked(i == k)
+
+    def _pick_scene(self, key: str) -> None:
+        self.set_opt("scene", key)
+        for c in self.scene_cards:
+            c.setChecked(c.key == key)
+        self.apply_theme()
 
     def _sync_admin_row(self) -> None:
         admin = bool(AdminStore(ADMIN_PATH).token())

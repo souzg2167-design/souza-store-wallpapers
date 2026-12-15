@@ -10,9 +10,10 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, QProcess, QRectF, Qt, QThread, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QImage, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QLabel, QMessageBox, QProgressBar,
+from PySide6.QtCore import QEasingCurve, QPointF, QProcess, QRectF, QSize, Qt, QThread, QUrl, QVariantAnimation, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QImage, QImageReader, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QListView,
+                               QListWidget, QListWidgetItem, QMessageBox, QProgressBar, QPushButton,
                                QVBoxLayout, QWidget)
 
 import ui_v3 as v3
@@ -78,12 +79,28 @@ class CompareView(QWidget):
         self.before = QPixmap()
         self.after = QPixmap()
         self.split = 0.5
-        self.setMinimumHeight(320)
+        self.intro = 1.0
+        self.tags = ("", "")
+        self.setMinimumHeight(300)
         self.setCursor(Qt.SplitHCursor)
+        self.anim = QVariantAnimation(self, startValue=0.0, endValue=1.0, duration=420)
+        self.anim.setEasingCurve(QEasingCurve.OutCubic)
+        self.anim.valueChanged.connect(self._set_intro)
 
-    def set_images(self, before: QPixmap, after: QPixmap | None = None) -> None:
+    def _set_intro(self, v) -> None:
+        self.intro = float(v)
+        self.update()
+
+    def set_images(self, before: QPixmap, after: QPixmap | None = None, animate: bool = False,
+                   tags: tuple = ("", "")) -> None:
         self.before = before
         self.after = after or QPixmap()
+        self.tags = tags
+        if after is not None:
+            self.split = 0.5
+        if animate:
+            self.anim.stop()
+            self.anim.start()
         self.update()
 
     def _move(self, x: float) -> None:
@@ -111,23 +128,46 @@ class CompareView(QWidget):
             p.drawText(r, Qt.AlignCenter, "Escolha um wallpaper (imagem) para melhorar")
             p.end()
             return
-        sz = self.before.size().scaled(r.size().toSize(), Qt.KeepAspectRatio)
-        box = QRectF(r.center().x() - sz.width() / 2, r.center().y() - sz.height() / 2, sz.width(), sz.height())
+        sz = self.before.size().scaled(r.size().toSize(), Qt.KeepAspectRatioByExpanding)
+        k = 0.94 + 0.06 * self.intro  # entra crescendo de leve e aparecendo
+        box = QRectF(r.center().x() - sz.width() * k / 2, r.center().y() - sz.height() * k / 2,
+                     sz.width() * k, sz.height() * k)
+        p.setOpacity(self.intro)
         p.drawPixmap(box, self.before, QRectF(self.before.rect()))
         if not self.after.isNull():
             sx = box.left() + box.width() * self.split
             p.save()
-            p.setClipRect(QRectF(sx, box.top(), box.right() - sx, box.height()), Qt.IntersectClip)
+            p.setClipRect(QRectF(sx, r.top(), r.right() - sx, r.height()), Qt.IntersectClip)
             p.drawPixmap(box, self.after, QRectF(self.after.rect()))
             p.restore()
             p.setPen(QPen(QColor("#FFFFFF"), 2))
-            p.drawLine(QPointF(sx, box.top()), QPointF(sx, box.bottom()))
-            p.setBrush(QColor(v3.ACCENT))
-            p.drawEllipse(QPointF(sx, box.center().y()), 9, 9)
-            p.setPen(QColor("#FFFFFF"))
-            p.drawText(QRectF(box.left() + 12, box.top() + 10, 120, 22), Qt.AlignLeft, "ANTES")
-            p.drawText(QRectF(box.right() - 132, box.top() + 10, 120, 22), Qt.AlignRight, "DEPOIS")
+            p.drawLine(QPointF(sx, r.top()), QPointF(sx, r.bottom()))
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor("#FFFFFF"))
+            p.drawEllipse(QPointF(sx, r.center().y()), 17, 17)
+            p.setPen(QPen(QColor("#0E1120"), 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            cy, cx = r.center().y(), sx
+            p.drawPolyline([QPointF(cx - 3, cy - 5), QPointF(cx - 8, cy), QPointF(cx - 3, cy + 5)])
+            p.drawPolyline([QPointF(cx + 3, cy - 5), QPointF(cx + 8, cy), QPointF(cx + 3, cy + 5)])
+        self._tag(p, r, self.tags[0], left=True, accent=False)
+        if not self.after.isNull():
+            self._tag(p, r, self.tags[1], left=False, accent=True)
         p.end()
+
+    def _tag(self, p: QPainter, r: QRectF, text: str, left: bool, accent: bool) -> None:
+        if not text:
+            return
+        f = p.font()
+        f.setPointSizeF(9)
+        f.setBold(True)
+        p.setFont(f)
+        w = p.fontMetrics().horizontalAdvance(text) + 24
+        box = QRectF(r.left() + 14 if left else r.right() - 14 - w, r.top() + 14, w, 28)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(v3.ACCENT) if accent else QColor(0, 0, 0, 150))
+        p.drawRoundedRect(box, 14, 14)
+        p.setPen(QColor("#FFFFFF"))
+        p.drawText(box, Qt.AlignCenter, text)
 
 
 class EnhancePage(QWidget):
@@ -142,84 +182,180 @@ class EnhancePage(QWidget):
         self.proc: QProcess | None = None
         self.dl: Downloader | None = None
 
-        v = QVBoxLayout(self)
-        v.setContentsMargins(28, 24, 28, 24)
-        v.setSpacing(14)
-        v.addWidget(QLabel("Melhorar qualidade", objectName="h1"))
-        v.addWidget(QLabel("Aumenta a resolução e tira o borrado de wallpapers fracos com IA (Real-ESRGAN), "
-                           "direto no seu PC, de graça. Funciona com imagens.", objectName="muted", wordWrap=True))
+        root = QHBoxLayout(self)
+        root.setContentsMargins(24, 20, 24, 16)
+        root.setSpacing(16)
 
-        row = QHBoxLayout()
-        row.setSpacing(10)
-        self.pick_lib = QComboBox()
-        self.pick_lib.setMinimumWidth(260)
-        self.pick_lib.activated.connect(lambda _i: self._choose(self.pick_lib.currentData()))
-        row.addWidget(self.pick_lib, 1)
-        b = v3.AccentButton("Abrir arquivo", ghost=True)
-        b.clicked.connect(self._open_file)
-        row.addWidget(b)
+        # ---------- palco: comparacao + faixa de wallpapers ----------
+        stage = QFrame(objectName="card")
+        sv = QVBoxLayout(stage)
+        sv.setContentsMargins(18, 18, 18, 16)
+        sv.setSpacing(12)
+        self.view = CompareView()
+        sv.addWidget(self.view, 1)
+        cap = QLabel("SEUS WALLPAPERS", objectName="muted")
+        cap.setStyleSheet("font-size: 11px; font-weight: 800; letter-spacing: 1px; background: transparent;")
+        sv.addWidget(cap)
+        self.strip = QListWidget()
+        self.strip.setViewMode(QListView.IconMode)
+        self.strip.setFlow(QListView.LeftToRight)
+        self.strip.setWrapping(False)
+        self.strip.setMovement(QListView.Static)
+        self.strip.setIconSize(QSize(132, 76))
+        self.strip.setGridSize(QSize(144, 90))
+        self.strip.setFixedHeight(106)
+        self.strip.setHorizontalScrollMode(QListView.ScrollPerPixel)
+        self.strip.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.strip.setStyleSheet("QListWidget { background: transparent; } QListWidget::item { padding: 2px; "
+                                 "border-radius: 14px; } QListWidget::item:selected { background: %s; }"
+                                 "QScrollBar:horizontal { height: 6px; background: transparent; margin: 0 4px; }"
+                                 "QScrollBar::handle:horizontal { background: rgba(255,255,255,0.18); border-radius: 3px; }"
+                                 "QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, "
+                                 "QScrollBar::sub-page { width: 0; background: none; }"
+                                 % v3.ACCENT.name())
+        self.strip.itemClicked.connect(lambda it: self._choose(it.data(Qt.UserRole), True))
+        self.strip.setSelectionMode(QListWidget.SingleSelection)
+        sv.addWidget(self.strip)
+        self.empty = QLabel("Baixe wallpapers no Explorar ou use \"Abrir do PC\" para escolher uma imagem.",
+                            objectName="muted")
+        self.empty.setStyleSheet("background: transparent;")
+        self.empty.hide()
+        sv.addWidget(self.empty)
+        root.addWidget(stage, 1)
+
+        # ---------- painel lateral ----------
+        side = QFrame(objectName="card")
+        side.setFixedWidth(330)
+        v = QVBoxLayout(side)
+        v.setContentsMargins(22, 22, 22, 18)
+        v.setSpacing(8)
+        self.name = QLabel("Melhorar qualidade", wordWrap=True)
+        self.name.setStyleSheet("font-size: 21px; font-weight: 800; background: transparent;")
+        v.addWidget(self.name)
+        self.info = QLabel("Escolha um wallpaper na faixa de baixo. A IA aumenta a resolução e tira o borrado, "
+                           "direto no seu PC.", objectName="muted", wordWrap=True)
+        self.info.setStyleSheet("font-size: 12px; background: transparent;")
+        v.addWidget(self.info)
+        v.addSpacing(10)
+
+        # combos escondidos guardam a escolha (o resto do codigo le currentData)
         self.model = QComboBox()
         for label, key in MODELS:
             self.model.addItem(label, key)
-        row.addWidget(self.model)
         self.target = QComboBox()
         for label, key in TARGETS:
             self.target.addItem(label, key)
-        row.addWidget(self.target)
-        self.run_btn = v3.AccentButton("Melhorar", "sparkle")
-        self.run_btn.clicked.connect(self.start)
-        row.addWidget(self.run_btn)
-        v.addLayout(row)
-
-        self.view = CompareView()
-        v.addWidget(self.view, 1)
+        self.model.hide()
+        self.target.hide()
+        self._chips(v, "TIPO DE IMAGEM", [("Foto / realista", 0), ("Anime / desenho", 1)], self.model)
+        self._chips(v, "TAMANHO FINAL", [("4K", 0), ("2K", 1), ("4x", 2), ("2x", 3)], self.target)
+        v.addStretch(1)
         self.bar = QProgressBar(maximum=100, textVisible=False)
         self.bar.setFixedHeight(6)
         self.bar.hide()
         v.addWidget(self.bar)
         self.status = QLabel("", objectName="muted", wordWrap=True)
+        self.status.setStyleSheet("font-size: 12px; background: transparent;")
         v.addWidget(self.status)
-
-        foot = QHBoxLayout()
-        foot.setSpacing(10)
-        self.save_btn = v3.AccentButton("Usar como wallpaper", "download")
+        self.run_btn = QPushButton("  Melhorar", objectName="primary")
+        self.run_btn.setIcon(QIcon(v3.icon_pixmap("sparkle", "#FFFFFF", 18)))
+        self.run_btn.setFixedHeight(52)
+        self.run_btn.setCursor(Qt.PointingHandCursor)
+        self.run_btn.setStyleSheet("QPushButton#primary { border-radius: 26px; font-size: 15px; }")
+        self.run_btn.clicked.connect(self.start)
+        v.addWidget(self.run_btn)
+        self.save_btn = QPushButton("  Usar como wallpaper")
+        self.save_btn.setIcon(QIcon(v3.icon_pixmap("monitor", "#EEF1F8", 16)))
+        self.save_btn.setFixedHeight(44)
         self.save_btn.clicked.connect(self.use_result)
-        self.pub_btn = v3.AccentButton("Publicar versão melhorada", ghost=True)
+        v.addWidget(self.save_btn)
+        self.pub_btn = QPushButton("Publicar versão melhorada")
+        self.pub_btn.setFixedHeight(40)
         self.pub_btn.clicked.connect(self.publish_result)
-        deep = v3.AccentButton("Abrir DeepAI (site)", ghost=True)
-        deep.setToolTip("Alternativa online: envie a imagem no site e baixe o resultado")
-        deep.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(DEEPAI_URL)))
-        foot.addWidget(self.save_btn)
-        foot.addWidget(self.pub_btn)
-        foot.addStretch(1)
-        foot.addWidget(deep)
-        v.addLayout(foot)
+        v.addWidget(self.pub_btn)
+        links = QHBoxLayout()
+        links.setSpacing(6)
+        for text, fn, tip in (("Abrir do PC…", self._open_file, ""),
+                              ("Usar DeepAI (site)", lambda: QDesktopServices.openUrl(QUrl(DEEPAI_URL)),
+                               "Alternativa online: envie a imagem no site e baixe o resultado")):
+            b = QPushButton(text)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setToolTip(tip)
+            b.setStyleSheet("QPushButton { background: transparent; color: %s; font-size: 12px; padding: 6px 8px; }"
+                            "QPushButton:hover { color: white; }" % v3.MUTED.name())
+            b.clicked.connect(fn)
+            links.addWidget(b)
+        v.addLayout(links)
+        root.addWidget(side)
         self._sync_buttons()
+
+    def _chips(self, v: QVBoxLayout, title: str, items: list, combo: QComboBox) -> None:
+        cap = QLabel(title, objectName="muted")
+        cap.setStyleSheet("font-size: 11px; font-weight: 800; letter-spacing: 1px; background: transparent;")
+        v.addSpacing(6)
+        v.addWidget(cap)
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        grp = QButtonGroup(self)
+        for label, idx in items:
+            b = QPushButton(label, checkable=True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setFixedHeight(34)
+            b.setStyleSheet("QPushButton { border-radius: 17px; padding: 0 12px; font-size: 12px; }"
+                            "QPushButton:checked { background: #EEF1F8; color: #0E1120; }")
+            b.setChecked(idx == combo.currentIndex())
+            b.clicked.connect(lambda _c=False, i=idx: combo.setCurrentIndex(i))
+            grp.addButton(b)
+            row.addWidget(b)
+        row.addStretch(1)
+        v.addLayout(row)
 
     # ---------- escolha ----------
     def showEvent(self, e) -> None:
         super().showEvent(e)
         self.refresh_library()
 
+    @staticmethod
+    def _nice_name(path: Path, width: int) -> str:
+        stem = re.sub(r"_hd\d*$", "", path.stem)
+        name = v3.readable_title(stem.replace("_", " ").replace("-", " "))
+        return name or f"Wallpaper {v3.quality_label(width) or ''}".strip()
+
     def refresh_library(self) -> None:
-        cur = self.pick_lib.currentData()
-        self.pick_lib.blockSignals(True)
-        self.pick_lib.clear()
-        self.pick_lib.addItem("Escolher da biblioteca...", None)
-        for pth in self.main.config.data["library"]:
-            if Path(pth).suffix.lower() in IMAGE_EXT and Path(pth).exists():
-                self.pick_lib.addItem(Path(pth).name, pth)
-        i = self.pick_lib.findData(cur)
-        self.pick_lib.setCurrentIndex(max(i, 0))
-        self.pick_lib.blockSignals(False)
+        paths = [p for p in self.main.config.data["library"]
+                 if Path(p).suffix.lower() in IMAGE_EXT and Path(p).exists()]
+        have = [self.strip.item(i).data(Qt.UserRole) for i in range(self.strip.count())]
+        if have == paths:
+            return
+        self.strip.clear()
+        for pth in paths:
+            rd = QImageReader(pth)
+            rd.setAutoTransform(True)
+            full = rd.size()
+            if full.isValid():
+                rd.setScaledSize(full.scaled(QSize(264, 152), Qt.KeepAspectRatioByExpanding))
+            img = rd.read()
+            it = QListWidgetItem()
+            if not img.isNull():
+                pm = QPixmap.fromImage(img)
+                x, y = max(0, (pm.width() - 264) // 2), max(0, (pm.height() - 152) // 2)
+                it.setIcon(QIcon(pm.copy(x, y, 264, 152)))
+            nm = self._nice_name(Path(pth), full.width() if full.isValid() else 0)
+            it.setToolTip(f"{nm} · {full.width()}×{full.height()}" if full.isValid() else nm)
+            it.setData(Qt.UserRole, pth)
+            self.strip.addItem(it)
+            if self.source and Path(pth) == self.source:
+                it.setSelected(True)
+        self.empty.setVisible(not paths)
+        self.strip.setVisible(bool(paths))
 
     def _open_file(self) -> None:
         exts = " ".join(f"*{e}" for e in sorted(IMAGE_EXT))
         f, _ = QFileDialog.getOpenFileName(self, "Escolher imagem", "", f"Imagens ({exts})")
         if f:
-            self._choose(f)
+            self._choose(f, True)
 
-    def _choose(self, path) -> None:
+    def _choose(self, path, animate: bool = False) -> None:
         if not path:
             return
         pix = QPixmap(str(path))
@@ -228,8 +364,20 @@ class EnhancePage(QWidget):
             return
         self.source = Path(path)
         self.result = None
-        self.view.set_images(pix)
-        self.status.setText(f"{self.source.name} — {pix.width()}×{pix.height()} px")
+        for i in range(self.strip.count()):
+            it = self.strip.item(i)
+            it.setSelected(Path(it.data(Qt.UserRole)) == self.source)
+        res = f"{pix.width()}×{pix.height()}"
+        self.view.set_images(pix, animate=animate, tags=(f"Antes · {res}", ""))
+        self.name.setText(self._nice_name(self.source, pix.width()))
+        try:
+            kb = self.source.stat().st_size / 1024
+            size = f"{kb / 1024:.1f} MB" if kb > 1024 else f"{kb:.0f} KB"
+        except OSError:
+            size = ""
+        q = v3.quality_label(pix.width())
+        self.info.setText(" · ".join(x for x in ("Imagem", res, q, size) if x))
+        self.status.setText("")
         self._sync_buttons()
 
     def _sync_buttons(self) -> None:
@@ -304,9 +452,10 @@ class EnhancePage(QWidget):
         self.raw_out.unlink(missing_ok=True)
         self.result = out
         self.bar.hide()
-        self.view.set_images(QPixmap.fromImage(src), QPixmap.fromImage(img))
-        self.status.setText(f"Pronto: {src.width()}×{src.height()} → {img.width()}×{img.height()} px. "
-                            "Arraste a linha para comparar. Salvo em " + str(out))
+        self.view.set_images(QPixmap.fromImage(src), QPixmap.fromImage(img),
+                             tags=(f"Antes · {src.width()}×{src.height()}", f"Depois · {img.width()}×{img.height()}"))
+        self.status.setText("Pronto! Arraste a barra do meio para comparar.")
+        self.status.setToolTip(str(out))
         self.main.sounds.play("success")
         self._sync_buttons()
 
