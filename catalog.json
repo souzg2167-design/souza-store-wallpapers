@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-15T04:53:43Z",
+  "updated": "2026-12-15T05:19:50Z",
   "wallpapers": [
     {
       "id": "00r0qsn-hd",
@@ -20,16 +20,6 @@
       "thumb": "wallpapers/000007.png",
       "size": 820377,
       "sha256": "e71e3ec02f0259b664df5dfefcbc58abb45441f4b59987c2a16dc9483d82976d",
-      "added": "2026-12-15T00:14:26Z"
-    },
-    {
-      "id": "00r0qsn",
-      "title": "00r0qsn",
-      "kind": "image",
-      "file": "wallpapers/00r0qsn.png",
-      "thumb": "wallpapers/00r0qsn.png",
-      "size": 177217,
-      "sha256": "2baed6f007bc265e406385f6da2921e14f69b20b801407bce00328e34ef50cc3",
       "added": "2026-12-15T00:14:26Z"
     },
     {
