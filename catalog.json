@@ -1,7 +1,17 @@
 {
   "version": 1,
-  "updated": "2026-12-15T23:04:35Z",
+  "updated": "2026-12-15T23:05:12Z",
   "wallpapers": [
+    {
+      "id": "5jzdqwyatc-gojoinblackandwhitelivewallpaper",
+      "title": "5jZDQWYATc GojoInBlackAndWhiteLiveWallpaper",
+      "kind": "video",
+      "file": "wallpapers/5jzdqwyatc-gojoinblackandwhitelivewallpaper.mp4",
+      "thumb": "thumbs/5jzdqwyatc-gojoinblackandwhitelivewallpaper.png",
+      "size": 15499131,
+      "sha256": "4b568133edb7da055421fd3e57ed8f47ba0ccce2cc4666d7dbe114575fc7dfdc",
+      "added": "2026-12-15T23:04:59Z"
+    },
     {
       "id": "omnryscgjhnacis-blindfold-live-wallpaper-1-2-prob4",
       "title": "oMNRySCGjHnAciS Blindfold Live Wallpaper(1) 2 prob4",
