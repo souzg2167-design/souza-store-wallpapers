@@ -563,6 +563,7 @@ class WidgetPreview(QWidget):
 
     moved = Signal(str, float, float, float)  # tipo, x, y, escala
     picked = Signal(str)
+    removed = Signal(str)
 
     def __init__(self, data: WidgetData, cfg_get, parent=None):
         super().__init__(parent)
@@ -574,6 +575,7 @@ class WidgetPreview(QWidget):
         self.drag = None
         self.setMinimumHeight(300)
         self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.ClickFocus)
         data.changed.connect(self.update)
 
     def set_monitor(self, pix: QPixmap | None, w: int, h: int) -> None:
@@ -629,7 +631,16 @@ class WidgetPreview(QWidget):
                 p.setBrush(QColor(v3.ACCENT.red(), v3.ACCENT.green(), v3.ACCENT.blue(), 25))
                 p.drawRoundedRect(r.adjusted(-5, -5, 5, 5), 8, 8)
         p.restore()
-        hint = "Arraste para mover · roda do mouse muda o tamanho"
+        x = self._close_rect()  # botao X do widget selecionado
+        if x is not None:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor("#E5484D"))
+            p.drawEllipse(x)
+            p.setPen(QPen(QColor("#FFFFFF"), 2, Qt.SolidLine, Qt.RoundCap))
+            c, d = x.center(), 4.5
+            p.drawLine(QPointF(c.x() - d, c.y() - d), QPointF(c.x() + d, c.y() + d))
+            p.drawLine(QPointF(c.x() - d, c.y() + d), QPointF(c.x() + d, c.y() - d))
+        hint = "Arraste para mover · roda do mouse: tamanho · X ou Delete: remover"
         p.setFont(_font("bold", 11, 700))
         fm = QFontMetricsF(p.font())
         hw = fm.horizontalAdvance(hint) + 22
@@ -641,6 +652,37 @@ class WidgetPreview(QWidget):
         p.drawText(hb, Qt.AlignCenter, hint)
         p.end()
 
+    def _close_rect(self):
+        rects = self._rects()
+        if self.sel not in rects:
+            return None
+        r = rects[self.sel][0].adjusted(-5, -5, 5, 5)
+        return QRectF(r.right() - 11, r.top() - 11, 22, 22)
+
+    def _remove_sel(self) -> None:
+        if self.sel:
+            kind, self.sel = self.sel, ""
+            self.drag = None
+            self.removed.emit(kind)
+
+    def keyPressEvent(self, e) -> None:
+        if e.key() in (Qt.Key_Delete, Qt.Key_Backspace):
+            self._remove_sel()
+        else:
+            super().keyPressEvent(e)
+
+    def contextMenuEvent(self, e) -> None:
+        kind = self._hit(QPointF(e.pos()))
+        if not kind:
+            return
+        from PySide6.QtWidgets import QMenu
+        self.sel = kind
+        self.update()
+        m = QMenu(self)
+        act = m.addAction(f"Remover \"{KINDS[kind][0]}\"")
+        if m.exec(e.globalPos()) is act:
+            self._remove_sel()
+
     def _hit(self, pos: QPointF) -> str:
         for kind, (r, _k) in sorted(self._rects().items(), key=lambda t: t[1][0].width() * t[1][0].height()):
             if r.adjusted(-6, -6, 6, 6).contains(pos):
@@ -648,6 +690,12 @@ class WidgetPreview(QWidget):
         return ""
 
     def mousePressEvent(self, e) -> None:
+        x = self._close_rect()
+        if e.button() == Qt.LeftButton and x is not None and x.adjusted(-3, -3, 3, 3).contains(e.position()):
+            self._remove_sel()
+            return
+        if e.button() != Qt.LeftButton:
+            return
         kind = self._hit(e.position())
         self.sel = kind
         if kind:
@@ -738,6 +786,7 @@ class PersonalizePage(QWidget):
         mv.addLayout(top)
         self.preview = WidgetPreview(self.data, lambda: self.cfg)
         self.preview.moved.connect(self._moved)
+        self.preview.removed.connect(self._removed)
         mv.addWidget(self.preview, 1)
         opts = QHBoxLayout()
         opts.setSpacing(6)
@@ -906,6 +955,15 @@ class PersonalizePage(QWidget):
         items.setdefault(kind, {}).update(kw)
         self._save()
         self._refresh_all()
+
+    def _removed(self, kind: str) -> None:
+        self._set_item(kind, on=False)
+        tg = self.toggles[kind]
+        tg.blockSignals(True)
+        tg.setChecked(False)
+        tg._set_x(0)
+        tg.blockSignals(False)
+        self.status.setText(f"\"{KINDS[kind][0]}\" removido. Para voltar, ligue na lista ao lado.")
 
     def _moved(self, kind: str, x: float, y: float, s: float) -> None:
         self._set_item(kind, x=round(x, 4), y=round(y, 4), s=round(s, 3))
