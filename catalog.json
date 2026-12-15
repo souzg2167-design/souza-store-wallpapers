@@ -1,7 +1,17 @@
 {
   "version": 1,
-  "updated": "2026-12-15T05:19:50Z",
+  "updated": "2026-12-15T05:40:44Z",
   "wallpapers": [
+    {
+      "id": "goku-sunset-flying-nimbus-dragon-ball-moewalls-com",
+      "title": "goku sunset flying nimbus dragon ball moewalls com",
+      "kind": "video",
+      "file": "wallpapers/goku-sunset-flying-nimbus-dragon-ball-moewalls-com.mp4",
+      "thumb": "thumbs/goku-sunset-flying-nimbus-dragon-ball-moewalls-com.png",
+      "size": 9791283,
+      "sha256": "db20320aa8c6146afc39614d760dfe83d1ef4e36de56b90a6dc9423061b22273",
+      "added": "2026-12-15T05:40:37Z"
+    },
     {
       "id": "00r0qsn-hd",
       "title": "00r0qsn hd",
