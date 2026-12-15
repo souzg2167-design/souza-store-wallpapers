@@ -744,13 +744,40 @@ class WallCard(QWidget, _HoverMixin):
     def _heart_rect(self) -> QRectF:
         return QRectF(self.width() - 42, 10, 32, 32)
 
+    # transicao "like": encolhe, salta com o coracao enchendo e solta faiscas
+    LIKE = {"duration": 600, "unlike": 220, "press_scale": 0.7, "pop_scale": 1.25, "burst": 18, "dots": 8}
+
+    def _like_anim(self) -> None:
+        if REDUCED:
+            self.update()
+            return
+        a = QVariantAnimation(self, startValue=0.0, endValue=1.0,
+                              duration=self.LIKE["duration"] if self.fav else self.LIKE["unlike"])
+        a.valueChanged.connect(lambda v: (setattr(self, "like_t", v), self.update()))
+        a.finished.connect(lambda: (setattr(self, "like_t", 1.0), self.update()))
+        self.like_t = 0.0
+        a.start(QVariantAnimation.DeleteWhenStopped)
+
+    def _heart_scale(self) -> float:
+        t = getattr(self, "like_t", 1.0)
+        L = self.LIKE
+        if not self.fav:
+            return L["press_scale"] + (1 - L["press_scale"]) * (1 - (1 - t) ** 3)
+        if t < 0.15:
+            return 1 - (1 - L["press_scale"]) * (t / 0.15)
+        if t < 0.5:
+            k = (t - 0.15) / 0.35
+            return L["press_scale"] + (L["pop_scale"] - L["press_scale"]) * (1 - (1 - k) ** 3)
+        k = (t - 0.5) / 0.5
+        return L["pop_scale"] - (L["pop_scale"] - 1) * (1 - (1 - k) ** 3)
+
     def mouseReleaseEvent(self, e) -> None:
         self.prs.to(0.0)
         if e.button() != Qt.LeftButton or not self.rect().contains(e.position().toPoint()):
             return
         if self._heart_rect().contains(e.position()):
             self.fav = not self.fav
-            self.update()
+            self._like_anim()
             self.favorite.emit(self.key)
         else:
             self.activated.emit(self.key)
@@ -795,12 +822,47 @@ class WallCard(QWidget, _HoverMixin):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(0, 0, 0, 120))
         p.drawRoundedRect(hr, 9, 9)
+        import math
+        t = getattr(self, "like_t", 1.0)
+        c = hr.center()
+        if self.fav and t < 1:
+            # anel e faiscas
+            ring = QColor(ACCENT)
+            ring.setAlphaF(max(0.0, 0.6 * (1 - t / 0.6)))
+            p.setPen(QPen(ring, 2))
+            p.setBrush(Qt.NoBrush)
+            rr = 6 + 14 * min(1.0, t / 0.6)
+            p.drawEllipse(c, rr, rr)
+            if t > 0.2:
+                k = (t - 0.2) / 0.8
+                d = 8 + self.LIKE["burst"] * (1 - (1 - k) ** 2)
+                p.setPen(Qt.NoPen)
+                for i in range(self.LIKE["dots"]):
+                    ang = i * 2 * math.pi / self.LIKE["dots"] - math.pi / 2
+                    col = QColor(ACCENT if i % 2 == 0 else "#FFB4C0")
+                    col.setAlphaF(max(0.0, 1 - k))
+                    p.setBrush(col)
+                    p.drawEllipse(QPointF(c.x() + math.cos(ang) * d, c.y() + math.sin(ang) * d), 2 * (1 - k) + 0.5, 2 * (1 - k) + 0.5)
+        sc = self._heart_scale()
+        ir = hr.adjusted(7, 7, -7, -7)
+        ir = QRectF(c.x() - ir.width() * sc / 2, c.y() - ir.height() * sc / 2, ir.width() * sc, ir.height() * sc)
         if self.fav:
             p.save()
-            draw_icon(p, "heart", hr.adjusted(7, 7, -7, -7), ACCENT, 2.2)
+            p.translate(ir.topLeft())
+            p.scale(ir.width() / 24, ir.height() / 24)
+            hp = QPainterPath()
+            hp.moveTo(12, 20)
+            hp.cubicTo(4, 15, 3, 11, 3, 8.5)
+            hp.cubicTo(3, 5.5, 5.5, 3.5, 8, 3.5)
+            hp.cubicTo(10, 3.5, 11.3, 4.8, 12, 6)
+            hp.cubicTo(12.7, 4.8, 14, 3.5, 16, 3.5)
+            hp.cubicTo(18.5, 3.5, 21, 5.5, 21, 8.5)
+            hp.cubicTo(21, 11, 20, 15, 12, 20)
+            p.fillPath(hp, ACCENT)
             p.restore()
+            draw_icon(p, "heart", ir, ACCENT, 2.0)
         else:
-            draw_icon(p, "heart", hr.adjusted(7, 7, -7, -7), TEXT, 1.8)
+            draw_icon(p, "heart", ir, TEXT, 1.8)
         p.setFont(_font(self, 10, True))
         p.setPen(TEXT)
         tr = QRectF(r.left() + 14, r.bottom() - (44 if self.sub else 34), r.width() - (120 if self.action else 28), 22)
@@ -990,6 +1052,7 @@ class DriftWall(QWidget):
         self.overlay, self.radius = QColor(overlay), radius
         self.sign = -1 if direction == "up" else 1
         self.images: list = []
+        self.corner = None
         self.offset = 0.0
         self.mouse = QPointF(0, 0)
         self.hover = None
@@ -1008,6 +1071,13 @@ class DriftWall(QWidget):
         self._keys = keys
         self.images = [p for p in (load_pix(k) for k in keys) if p and not p.isNull()]
         self.update()
+
+    def resizeEvent(self, e) -> None:
+        super().resizeEvent(e)
+        if self.corner:
+            c = self.corner
+            c.move(28, self.height() - c.height() - 28)
+            c.setVisible(self.width() >= 1150)
 
     def showEvent(self, e) -> None:
         super().showEvent(e)
@@ -1132,9 +1202,9 @@ class StarButton(QPushButton):
         self.boost = 0.0
         self.pulse = -1.0
         self.setCursor(Qt.PointingHandCursor)
-        self.setMinimumSize(200, 52)
+        self.setMinimumSize(300, 70)
         f = self.font()
-        f.setPointSizeF(11.5)
+        f.setPointSizeF(14)
         f.setWeight(QFont.DemiBold)
         self.setFont(f)
         self.clock = QElapsedTimer()
@@ -1462,3 +1532,210 @@ def animate_page(page: QWidget) -> None:
     anim.valueChanged.connect(step)
     anim.finished.connect(done)
     anim.start(QVariantAnimation.DeleteWhenStopped)
+
+
+# ---------------------------------------------------------------------------
+# LoadingSplash: janelinha de abertura (estilo Discord) enquanto o app prepara tudo
+# ---------------------------------------------------------------------------
+class LoadingSplash(QWidget):
+    TIPS = ["Dica: os wallpapers pausam sozinhos quando você abre um jogo.",
+            "Dica: arraste os monitores na aba Monitores para mudar a ordem.",
+            "Dica: use a aba Melhorar para deixar wallpapers fracos em HD.",
+            "Dica: toque no coração para guardar nos Favoritos."]
+
+    def __init__(self, logo: QPixmap) -> None:
+        super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.SplashScreen)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.logo = logo
+        self.status = "Iniciando..."
+        import random
+        self.tip = random.choice(self.TIPS)
+        self.t = 0.0
+        self.fade = 0.0
+        self.closing = False
+        self.on_closed = None
+        self.setFixedSize(320, 360)
+        self.clock = QElapsedTimer()
+        self.clock.start()
+        self.timer = QTimer(self, interval=16)
+        self.timer.timeout.connect(self._tick)
+        self.timer.start()
+
+    def set_status(self, text: str) -> None:
+        self.status = text
+        self.update()
+
+    def finish(self, callback) -> None:
+        self.on_closed = callback
+        self.closing = True
+
+    def _tick(self) -> None:
+        dt = min(0.05, self.clock.restart() / 1000.0)
+        self.t += dt
+        if self.closing:
+            self.fade = max(0.0, self.fade - dt / 0.25)
+            if self.fade <= 0:
+                self.timer.stop()
+                self.hide()
+                cb, self.on_closed = self.on_closed, None
+                if cb:
+                    cb()
+                self.deleteLater()
+                return
+        else:
+            self.fade = min(1.0, self.fade + dt / 0.25)
+        self.setWindowOpacity(self.fade)
+        self.update()
+
+    def paintEvent(self, _e) -> None:
+        import math
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        r = QRectF(self.rect()).adjusted(8, 8, -8, -8)
+        path = QPainterPath()
+        path.addRoundedRect(r, 18, 18)
+        g = QLinearGradient(r.topLeft(), r.bottomLeft())
+        g.setColorAt(0, QColor("#15151B"))
+        g.setColorAt(1, QColor("#0B0B10"))
+        p.fillPath(path, g)
+        p.setPen(QPen(QColor(255, 255, 255, 22), 1))
+        p.drawPath(path)
+        # logo "respirando" + girando levemente (como o Discord)
+        c = QPointF(r.center().x(), r.top() + 130)
+        halo = QRadialGradient(c, 90)
+        ac = QColor(ACCENT)
+        ac.setAlpha(int(60 + 30 * math.sin(self.t * 3)))
+        halo.setColorAt(0, ac)
+        ac.setAlpha(0)
+        halo.setColorAt(1, ac)
+        p.fillRect(QRectF(c.x() - 90, c.y() - 90, 180, 180), halo)
+        s = 96 * (1 + 0.05 * math.sin(self.t * 3))
+        p.save()
+        p.translate(c)
+        p.rotate(8 * math.sin(self.t * 2.2))
+        if self.logo and not self.logo.isNull():
+            p.drawPixmap(QRectF(-s / 2, -s / 2, s, s).toRect(),
+                         self.logo.scaled(192, 192, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        p.restore()
+        # bolinhas de carregando
+        for i in range(3):
+            a = 0.35 + 0.65 * max(0.0, math.sin(self.t * 5 - i * 0.7))
+            col = QColor("#FFFFFF")
+            col.setAlphaF(a)
+            p.setPen(Qt.NoPen)
+            p.setBrush(col)
+            p.drawEllipse(QPointF(c.x() - 14 + i * 14, r.top() + 214), 3.2, 3.2)
+        f = QFont(self.font())
+        f.setPointSizeF(10.5)
+        f.setWeight(QFont.DemiBold)
+        p.setFont(f)
+        p.setPen(QColor("#F4F4F6"))
+        p.drawText(QRectF(r.left(), r.top() + 232, r.width(), 24), Qt.AlignCenter, self.status)
+        f.setPointSizeF(8.5)
+        f.setWeight(QFont.Normal)
+        p.setFont(f)
+        p.setPen(QColor(MUTED))
+        p.drawText(QRectF(r.left() + 24, r.top() + 268, r.width() - 48, 60), Qt.AlignHCenter | Qt.TextWordWrap,
+                   self.tip)
+        p.end()
+
+
+# ---------------------------------------------------------------------------
+# SpotlightCard: cartao com uma luz que segue o mouse (perfil do criador)
+# ---------------------------------------------------------------------------
+class SpotlightCard(QWidget):
+    clicked = Signal()
+
+    def __init__(self, avatar: QPixmap, name: str, handle: str, stats: str, cta: str,
+                 spot: str = "rgba(255,255,255,0.25)") -> None:
+        super().__init__()
+        self.avatar, self.name, self.handle, self.stats, self.cta = avatar, name, handle, stats, cta
+        self.spot = QColor(255, 255, 255, 64) if "255,255,255" in spot.replace(" ", "") else QColor(spot)
+        self.mouse = QPointF(-999, -999)
+        self.spot_v = 0.0
+        self.setMouseTracking(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFixedSize(340, 112)
+        self.anim = QVariantAnimation(self, duration=0 if REDUCED else 250)
+        self.anim.setEasingCurve(ease_curve())
+        self.anim.valueChanged.connect(lambda v: (setattr(self, "spot_v", v), self.update()))
+
+    def _fade(self, to: float) -> None:
+        self.anim.stop()
+        self.anim.setStartValue(self.spot_v)
+        self.anim.setEndValue(to)
+        self.anim.start()
+
+    def enterEvent(self, e) -> None:
+        super().enterEvent(e)
+        self._fade(1.0)
+
+    def leaveEvent(self, e) -> None:
+        super().leaveEvent(e)
+        self._fade(0.0)
+
+    def mouseMoveEvent(self, e) -> None:
+        self.mouse = e.position()
+        self.update()
+
+    def mouseReleaseEvent(self, e) -> None:
+        if self.rect().contains(e.position().toPoint()):
+            self.clicked.emit()
+
+    def paintEvent(self, _e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        path = QPainterPath()
+        path.addRoundedRect(r, 18, 18)
+        p.fillPath(path, QColor(17, 17, 17, 225))
+        if self.spot_v > 0:
+            g = QRadialGradient(self.mouse, 220)
+            c = QColor(self.spot)
+            c.setAlphaF(c.alphaF() * self.spot_v)
+            g.setColorAt(0, c)
+            c.setAlpha(0)
+            g.setColorAt(0.8, c)
+            p.fillPath(path, g)
+        p.setPen(QPen(QColor(255, 255, 255, 30), 1))
+        p.drawPath(path)
+        # avatar com anel
+        ar = QRectF(r.left() + 18, r.center().y() - 32, 64, 64)
+        ring = QPainterPath()
+        ring.addEllipse(ar.adjusted(-3, -3, 3, 3))
+        p.fillPath(ring, QColor("#25F4EE"))
+        clip = QPainterPath()
+        clip.addEllipse(ar)
+        p.save()
+        p.setClipPath(clip)
+        if self.avatar and not self.avatar.isNull():
+            p.drawPixmap(ar.toRect(), self.avatar.scaled(128, 128, Qt.KeepAspectRatioByExpanding,
+                                                         Qt.SmoothTransformation))
+        p.restore()
+        x = ar.right() + 16
+        f = QFont(self.font())
+        f.setPointSizeF(12)
+        f.setWeight(QFont.Bold)
+        p.setFont(f)
+        p.setPen(QColor("#FFFFFF"))
+        p.drawText(QRectF(x, r.top() + 18, 220, 22), Qt.AlignLeft | Qt.AlignVCenter, self.name)
+        f.setPointSizeF(9)
+        f.setWeight(QFont.Normal)
+        p.setFont(f)
+        p.setPen(QColor(MUTED))
+        p.drawText(QRectF(x, r.top() + 40, 220, 18), Qt.AlignLeft | Qt.AlignVCenter, self.handle)
+        p.setPen(QColor(220, 220, 226))
+        p.drawText(QRectF(x, r.top() + 58, 220, 18), Qt.AlignLeft | Qt.AlignVCenter, self.stats)
+        # botao seguir
+        f.setPointSizeF(8.5)
+        f.setWeight(QFont.Bold)
+        p.setFont(f)
+        br = QRectF(x, r.bottom() - 30, 118, 22)
+        bp = QPainterPath()
+        bp.addRoundedRect(br, 11, 11)
+        p.fillPath(bp, QColor("#FE2C55"))
+        p.setPen(QColor("#FFFFFF"))
+        p.drawText(br, Qt.AlignCenter, self.cta)
+        p.end()

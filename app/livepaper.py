@@ -19,8 +19,8 @@ if sys.getwindowsversion().build < 10240:
     sys.exit("SouzaPaper requer Windows 10 ou superior.")
 
 import winreg
-from PySide6.QtCore import QEasingCurve, QEvent, QObject, QProcess, QRect, QSize, Qt, QTimer, QUrl, QVariantAnimation, Signal
-from PySide6.QtGui import (QColor, QFont, QIcon, QImage, QLinearGradient, QMovie,
+from PySide6.QtCore import QElapsedTimer, QEasingCurve, QEvent, QObject, QProcess, QRect, QSize, Qt, QTimer, QUrl, QVariantAnimation, Signal
+from PySide6.QtGui import (QColor, QDesktopServices, QFont, QIcon, QImage, QLinearGradient, QMovie,
                            QPainter, QPainterPath, QPen, QPixmap)
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QSoundEffect, QVideoSink
 try:
@@ -60,7 +60,7 @@ def load_web() -> bool:
     return QWebEngineView is not None
 
 APP_NAME = "SouzaPaper"
-APP_VERSION = "3.3.2"
+APP_VERSION = "3.4.0"
 SERVER_NAME = "SouzaPaper-singleton"
 APP_DIR = Path(os.environ.get("APPDATA", Path.home())) / APP_NAME
 THUMB_DIR = APP_DIR / "thumbs"
@@ -2128,7 +2128,21 @@ class MainWindow(QMainWindow):
         self.start_btn = v3.StarButton("Começar", color="#ffffff", duration=4, trail=0.3, radius=12, glow=0.6)
         self.start_btn.clicked.connect(lambda: (self.sounds.play("start"), self.go(1)))
         v.addWidget(self.start_btn, 0, Qt.AlignHCenter)
+        card = v3.SpotlightCard(QPixmap(str(ASSETS / "tiktok_avatar.png")), "Souza", "@souzatechstore  ·  TikTok",
+                                "17K seguidores  ·  770.7K curtidas", "Seguir no TikTok")
+        card.setParent(self.drift)
+        card.setToolTip("Abrir o perfil no TikTok")
+        card.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("https://www.tiktok.com/@souzatechstore")))
+        self.drift.corner = card
         return self.drift
+
+    def preload_home(self) -> int:
+        """Carrega as miniaturas que ja estao no disco para a tela inicial abrir cheia."""
+        imgs = sorted(THUMB_DIR.glob("*.*"), key=lambda f: f.stat().st_mtime, reverse=True)[:40]
+        imgs = [str(f) for f in imgs if f.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")]
+        if imgs:
+            self.drift.set_images(imgs)
+        return len(self.drift.images)
 
     def _build_favorites(self) -> QWidget:
         page, v = self._scroll_page()
@@ -2177,7 +2191,7 @@ class MainWindow(QMainWindow):
             favs.insert(0, key)
             self.sounds.play("toggle")
         self.config.save()
-        self.refresh_home(force=True)
+        QTimer.singleShot(650, lambda: self.refresh_home(force=True))  # deixa a animacao do like terminar
 
     def apply_featured(self, key: str) -> None:
         if key.startswith("g:"):
@@ -2886,7 +2900,30 @@ def main() -> int:
             window.show()
             QTimer.singleShot(150, window.run_setup)  # primeira vez ou monitores mudaram
 
-        open_main()
+        splash = v3.LoadingSplash(QPixmap(str(ASSETS / "logo.png")))
+        v3.set_accent(theme_colors(config.data["theme"])[0])
+        splash.show()
+        clock = QElapsedTimer()
+        clock.start()
+        steps = [(0, "Iniciando..."), (500, "Carregando galeria..."), (1100, "Preparando wallpapers..."),
+                 (1700, "Quase lá...")]
+
+        def poll():
+            ms = clock.elapsed()
+            for at, text in steps:
+                if ms >= at:
+                    splash.set_status(text)
+            ready = window.preload_home() > 0 or bool(window.gallery.entries)
+            if ms >= 1800 and (ready or ms >= 7000):
+                poller.stop()
+                if not window.drift.images:
+                    window.refresh_home(force=True)
+                splash.finish(open_main)
+
+        poller = QTimer(interval=250)
+        poller.timeout.connect(poll)
+        poller.start()
+        window._splash_poller = poller
     else:
         window.setup_pending = True
     try:
