@@ -1212,3 +1212,252 @@ class StarButton(QPushButton):
         p.setPen(QColor("#F4F4F6"))
         p.drawText(r, Qt.AlignCenter, self.text())
         p.end()
+
+
+# ---------------------------------------------------------------------------
+# PillNav: menu de cima em pilulas (vidro, preenchimento no hover, ponto no ativo)
+# ---------------------------------------------------------------------------
+class PillNav(QWidget):
+    navigate = Signal(int)
+
+    def __init__(self, logo: QPixmap, items: list, logo_cb=None, bounce: float = 0.3,
+                 stretch: float = 0.5, parent=None) -> None:
+        super().__init__(parent)
+        self.logo = logo
+        self.labels = [label for _icon, label in items]
+        self.logo_cb = logo_cb
+        self.bounce, self.stretch = bounce, stretch
+        self.current = 0
+        self.hover = -1
+        self.hover_v = [0.0] * len(self.labels)
+        self.ind_from = self.ind_to = 0
+        self.ind_t = 1.0
+        self.intro_t = 0.0 if not REDUCED else 1.0
+        self.collapsed = False
+        self.menu_open = False
+        self.setFixedHeight(72)
+        self.setMouseTracking(True)
+        self.setCursor(Qt.ArrowCursor)
+        f = self.font()
+        f.setPointSizeF(10.5)
+        f.setWeight(QFont.DemiBold)
+        self.item_font = f
+        self.clock = QElapsedTimer()
+        self.clock.start()
+        self.timer = QTimer(self, interval=16)
+        self.timer.timeout.connect(self._tick)
+        self.timer.start()
+        self.promo = self  # compatibilidade: a tela inicial chama nav.promo.set_image()
+
+    def set_image(self, _path) -> None:
+        pass
+
+    def select(self, i: int) -> None:
+        if i == self.current:
+            return
+        self.ind_from = self._ind_pos()
+        self.ind_to = i
+        self.current = i
+        self.ind_t = 0.0 if not REDUCED else 1.0
+        self.timer.start()
+
+    # ---------- geometria ----------
+    def _bar(self) -> QRectF:
+        return QRectF(self.rect()).adjusted(16, 10, -16, -10)
+
+    def _pills(self) -> list:
+        from PySide6.QtGui import QFontMetrics
+        fm = QFontMetrics(self.item_font)
+        bar = self._bar()
+        widths = [fm.horizontalAdvance(t) + 32 for t in self.labels]
+        total = sum(widths) + 6 * (len(widths) - 1)
+        x = bar.right() - 8 - total
+        out = []
+        for w in widths:
+            out.append(QRectF(x, bar.top() + 8, w, bar.height() - 16))
+            x += w + 6
+        return out
+
+    def _needs_collapse(self) -> bool:
+        pills = self._pills()
+        return bool(pills) and pills[0].left() < self._bar().left() + 230
+
+    def _ind_pos(self):
+        pills = self._pills()
+        if not pills:
+            return 0
+        a = pills[self.ind_from] if isinstance(self.ind_from, int) else self.ind_from
+        b = pills[self.ind_to]
+        t = self._spring(self.ind_t)
+        return QRectF(a.x() + (b.x() - a.x()) * t, a.y(), a.width() + (b.width() - a.width()) * t, a.height())
+
+    def _spring(self, t: float) -> float:
+        import math
+        if t >= 1:
+            return 1.0
+        k = 1 - (1 - t) ** 3
+        return k + self.bounce * math.sin(math.pi * t) * (1 - t) * 0.9
+
+    # ---------- animacao ----------
+    def _tick(self) -> None:
+        dt = min(0.05, self.clock.restart() / 1000.0)
+        busy = False
+        if self.intro_t < 1:
+            self.intro_t = min(1.0, self.intro_t + dt / 0.9)
+            busy = True
+        if self.ind_t < 1:
+            self.ind_t = min(1.0, self.ind_t + dt / 0.45)
+            busy = True
+        for i in range(len(self.hover_v)):
+            target = 1.0 if i == self.hover else 0.0
+            if abs(self.hover_v[i] - target) > 0.01:
+                self.hover_v[i] += (target - self.hover_v[i]) * min(1.0, dt * 14)
+                busy = True
+            else:
+                self.hover_v[i] = target
+        self.update()
+        if not busy:
+            self.timer.stop()
+
+    def _hit(self, pos) -> int:
+        if self.collapsed:
+            return -2 if self._burger().contains(pos) else -1
+        for i, r in enumerate(self._pills()):
+            if r.contains(pos):
+                return i
+        return -1
+
+    def _burger(self) -> QRectF:
+        bar = self._bar()
+        return QRectF(bar.right() - 52, bar.top() + 8, 44, bar.height() - 16)
+
+    def mouseMoveEvent(self, e) -> None:
+        h = self._hit(e.position())
+        logo = QRectF(self._bar().left(), self._bar().top(), 220, self._bar().height()).contains(e.position())
+        self.setCursor(Qt.PointingHandCursor if h != -1 or logo else Qt.ArrowCursor)
+        if h != self.hover:
+            self.hover = h
+            self.timer.start()
+
+    def leaveEvent(self, _e) -> None:
+        self.hover = -1
+        self.timer.start()
+
+    def mouseReleaseEvent(self, e) -> None:
+        h = self._hit(e.position())
+        if h >= 0:
+            self.select(h)
+            self.navigate.emit(h)
+        elif h == -2:
+            from PySide6.QtWidgets import QMenu
+            m = QMenu(self)
+            for i, t in enumerate(self.labels):
+                a = m.addAction(("●  " if i == self.current else "    ") + t)
+                a.triggered.connect(lambda _=False, i=i: (self.select(i), self.navigate.emit(i)))
+            m.exec(self.mapToGlobal(self._burger().bottomLeft().toPoint()))
+        elif self.logo_cb and QRectF(self._bar().left(), self._bar().top(), 220,
+                                     self._bar().height()).contains(e.position()):
+            self.logo_cb()
+
+    def resizeEvent(self, e) -> None:
+        super().resizeEvent(e)
+        self.collapsed = self._needs_collapse()
+
+    # ---------- desenho ----------
+    def paintEvent(self, _e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        intro = 1 - (1 - self.intro_t) ** 3
+        bar = self._bar()
+        p.setOpacity(intro)
+        p.translate(0, -10 * (1 - intro))
+        path = QPainterPath()
+        path.addRoundedRect(bar, bar.height() / 2, bar.height() / 2)
+        g = QLinearGradient(bar.topLeft(), bar.bottomLeft())
+        g.setColorAt(0, QColor(255, 255, 255, 16))
+        g.setColorAt(1, QColor(255, 255, 255, 6))
+        p.fillPath(path, QColor(16, 16, 22, 200))
+        p.fillPath(path, g)
+        p.setPen(QPen(QColor(255, 255, 255, 26), 1))
+        p.drawPath(path)
+        # logo
+        lr = QRectF(bar.left() + 10, bar.center().y() - 18, 36, 36)
+        if self.logo and not self.logo.isNull():
+            p.drawPixmap(lr.toRect(), self.logo.scaled(72, 72, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        bf = QFont(self.item_font)
+        bf.setPointSizeF(11.5)
+        bf.setWeight(QFont.Black)
+        p.setFont(bf)
+        p.setPen(QColor("#F4F4F6"))
+        p.drawText(QRectF(lr.right() + 10, bar.top(), 200, bar.height()), Qt.AlignVCenter | Qt.AlignLeft,
+                   "SOUZA PAPER")
+        p.setFont(self.item_font)
+        if self.collapsed:
+            r = self._burger()
+            pb = QPainterPath()
+            pb.addRoundedRect(r, r.height() / 2, r.height() / 2)
+            p.fillPath(pb, QColor(255, 255, 255, 18 + int(20 * (self.hover == -2))))
+            p.setPen(QPen(QColor("#F4F4F6"), 1.8, Qt.SolidLine, Qt.RoundCap))
+            for dy in (-5, 0, 5):
+                p.drawLine(QPointF(r.center().x() - 8, r.center().y() + dy), QPointF(r.center().x() + 8, r.center().y() + dy))
+            p.end()
+            return
+        pills = self._pills()
+        # indicador ativo com "esticada" durante o movimento
+        ind = self._ind_pos()
+        if isinstance(ind, QRectF):
+            import math
+            st = self.stretch * math.sin(math.pi * self.ind_t) * 18
+            ind = ind.adjusted(-st, 1.5 * st / 18, st, -1.5 * st / 18)
+            ip = QPainterPath()
+            ip.addRoundedRect(ind, ind.height() / 2, ind.height() / 2)
+            p.fillPath(ip, QColor(255, 255, 255, 235))
+        for i, (r, t) in enumerate(zip(pills, self.labels)):
+            stagger = max(0.0, min(1.0, self.intro_t * 1.6 - i * 0.08))
+            p.save()
+            p.setOpacity(intro * stagger)
+            p.translate(0, 6 * (1 - stagger))
+            hv = self.hover_v[i]
+            if hv > 0.01 and i != self.current:
+                fr = QRectF(r.center().x() - r.width() / 2 * hv, r.top(), r.width() * hv, r.height())
+                hp = QPainterPath()
+                hp.addRoundedRect(fr, r.height() / 2, r.height() / 2)
+                p.fillPath(hp, QColor(255, 255, 255, int(30 * hv)))
+            active = i == self.current and self.ind_t > 0.5
+            p.setPen(QColor("#0E0E12") if active else QColor(244, 244, 246, 200 + int(55 * hv)))
+            p.drawText(r, Qt.AlignCenter, t)
+            if i == self.current:
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(ACCENT))
+                p.drawEllipse(QPointF(r.center().x(), r.bottom() - 5), 2.2 * min(1.0, self.ind_t * 2), 2.2 * min(1.0, self.ind_t * 2))
+            p.restore()
+        p.end()
+
+
+def animate_page(page: QWidget) -> None:
+    """Entrada suave da tela: sobe 16px e aparece (so transform/opacity)."""
+    if REDUCED or page is None:
+        return
+    from PySide6.QtWidgets import QGraphicsOpacityEffect
+    eff = QGraphicsOpacityEffect(page)
+    eff.setOpacity(0.0)
+    page.setGraphicsEffect(eff)
+    end = page.pos()
+    anim = QVariantAnimation(page, startValue=0.0, endValue=1.0, duration=320)
+    anim.setEasingCurve(ease_curve())
+
+    def step(t):
+        try:
+            eff.setOpacity(t)
+            page.move(end.x(), end.y() + int(16 * (1 - t)))
+        except RuntimeError:
+            pass
+
+    def done():
+        page.move(end)
+        page.setGraphicsEffect(None)  # tira o efeito: nao pesa depois
+
+    anim.valueChanged.connect(step)
+    anim.finished.connect(done)
+    anim.start(QVariantAnimation.DeleteWhenStopped)

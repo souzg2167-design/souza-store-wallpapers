@@ -60,7 +60,7 @@ def load_web() -> bool:
     return QWebEngineView is not None
 
 APP_NAME = "SouzaPaper"
-APP_VERSION = "3.2.1"
+APP_VERSION = "3.3.0"
 SERVER_NAME = "SouzaPaper-singleton"
 APP_DIR = Path(os.environ.get("APPDATA", Path.home())) / APP_NAME
 THUMB_DIR = APP_DIR / "thumbs"
@@ -1990,16 +1990,17 @@ class MainWindow(QMainWindow):
         self.thumbs.ready.connect(self.on_thumb_ready)
 
         root = QWidget()
-        h = QHBoxLayout(root)
+        h = QVBoxLayout(root)
         h.setContentsMargins(0, 0, 0, 0)
         h.setSpacing(0)
-        self.sidebar = v3.Sidebar(QPixmap(str(ASSETS / "logo.png")),
+        self.sidebar = v3.PillNav(QPixmap(str(ASSETS / "logo.png")),
                                   [("home", "Início"), ("explore", "Explorar"), ("heart", "Favoritos"),
                                    ("download", "Downloads"), ("sparkle", "Melhorar"), ("monitor", "Monitores"),
-                                   ("gear", "Configurações")], self.show_about)
+                                   ("gear", "Ajustes")], lambda: self.go(0))
         self.sidebar.navigate.connect(lambda i: self.pages.setCurrentIndex(i))
         h.addWidget(self.sidebar)
         self.pages = QStackedWidget()
+        self.pages.currentChanged.connect(lambda i: v3.animate_page(self.pages.widget(i)))
         self.gallery = GalleryPage(self)
         self.pages.addWidget(self._build_home())        # 0
         self.pages.addWidget(self.gallery)               # 1
