@@ -22,7 +22,7 @@ import urllib.request
 from datetime import datetime
 
 from PySide6.QtCore import QObject, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import (QColor, QFont, QIcon, QFontMetricsF, QGuiApplication, QLinearGradient, QPainter, QPainterPath,
+from PySide6.QtGui import (QColor, QFont, QIcon, QFontMetricsF, QGuiApplication, QImage, QLinearGradient, QPainter, QPainterPath,
                            QPen, QPixmap, QRegion)
 from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
                                QScrollArea, QSlider, QVBoxLayout, QWidget)
@@ -33,6 +33,10 @@ log = logging.getLogger("souzapaper.widgets")
 
 DIAS = ["SEGUNDA", "TERÇA", "QUARTA", "QUINTA", "SEXTA", "SÁBADO", "DOMINGO"]
 DIAS_CURTO = ["Segunda-feira", "Terça-feira", "Quarta-feira", "Quinta-feira", "Sexta-feira", "Sábado", "Domingo"]
+DAYS_EN = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"]
+MONTHS_EN = ["january", "february", "march", "april", "may", "june", "july", "august", "september",
+             "october", "november", "december"]
+_OPT = {"outline": 0, "lang": "pt"}  # opcoes do desenho atual (setadas em paint_widget)
 MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro",
          "outubro", "novembro", "dezembro"]
 
@@ -345,9 +349,68 @@ def _font(family_style: str, px: float, weight: int = 300, spacing: float = 0) -
 
 
 def _text(p, rect, flags, text, font, color) -> None:
+    w = _OPT["outline"]
+    if w and color.alpha() > 200:
+        # contorno: desenha o texto como caminho, borda primeiro e preenchimento por cima
+        fm = QFontMetricsF(font)
+        lines = text.split("\n") if not flags & Qt.TextWordWrap else None
+        if lines is not None:
+            lh = fm.height()
+            total = lh * len(lines)
+            if flags & Qt.AlignVCenter:
+                y0 = rect.y() + (rect.height() - total) / 2
+            elif flags & Qt.AlignBottom:
+                y0 = rect.bottom() - total
+            else:
+                y0 = rect.y()
+            px = font.pixelSize()
+            ow = max(0.7, px * ((0.045 if w == 1 else 0.09) if px >= 40 else (0.035 if w == 1 else 0.06)))
+            oc = QColor(_OPT.get("ocolor") or ("#000000" if color.lightness() > 110 else "#FFFFFF"))
+            p.save()
+            n = 24 if ow > 5 else 16 if ow > 2.5 else 8
+            ring = [QPointF(math.cos(2 * math.pi * j / n) * ow, math.sin(2 * math.pi * j / n) * ow) for j in range(n)]
+            dpr = max(1.0, p.device().devicePixelRatioF()) if p.device() else 1.0
+            for i, ln in enumerate(lines):
+                tw = fm.horizontalAdvance(ln)
+                if flags & Qt.AlignHCenter:
+                    x = rect.x() + (rect.width() - tw) / 2
+                elif flags & Qt.AlignRight:
+                    x = rect.right() - tw
+                else:
+                    x = rect.x()
+                pad = ow + 2
+                # texto renderizado igual ao normal numa imagem; o contorno e essa imagem tingida em volta
+                img = QImage(int((tw + 2 * pad + abs(font.letterSpacing()) * 2) * dpr) + 2,
+                             int((lh + 2 * pad) * dpr) + 2, QImage.Format_ARGB32_Premultiplied)
+                img.setDevicePixelRatio(dpr)
+                img.fill(Qt.transparent)
+                q = QPainter(img)
+                q.setFont(font)
+                q.setPen(color)
+                q.drawText(QPointF(pad, pad + fm.ascent()), ln)
+                q.end()
+                sh_img = QImage(img)
+                q = QPainter(sh_img)
+                q.setCompositionMode(QPainter.CompositionMode_SourceIn)
+                q.fillRect(sh_img.rect(), oc)
+                q.end()
+                tl = QPointF(x - pad, y0 + i * lh - pad)
+                for off in ring:
+                    p.drawImage(tl + off, sh_img)
+                p.drawImage(tl, img)
+            p.restore()
+            return
     p.setFont(font)
     p.setPen(color)
     p.drawText(rect, flags, text)
+
+
+def _day(now) -> str:
+    return (DAYS_EN if _OPT["lang"] == "en" else DIAS)[now.weekday()]
+
+
+def _month(now) -> str:
+    return (MONTHS_EN if _OPT["lang"] == "en" else MESES)[now.month - 1]
 
 
 def weather_icon(p: QPainter, c: QPointF, r: float, code: int, color: QColor, accent: QColor) -> None:
@@ -384,30 +447,37 @@ def weather_icon(p: QPainter, c: QPointF, r: float, code: int, color: QColor, ac
 
 
 def paint_widget(p: QPainter, kind: str, rect: QRectF, d: WidgetData, color: QColor, accent: QColor,
-                 font: str, k: float, hot: dict = None) -> None:
-    """Desenha um widget em rect. k = escala (1.0 = monitor 1920). hot recebe areas clicaveis."""
+                 font: str, k: float, hot: dict = None, opts: dict = None) -> None:
+    """Desenha um widget em rect. k = escala (1.0 = monitor 1920). hot recebe areas clicaveis.
+    opts: {"outline": 0/1/2, "lang": "pt"/"en"}."""
+    _OPT.update({"outline": 0, "lang": "pt", "ocolor": ""})
+    _OPT.update(opts or {})
+    en = _OPT["lang"] == "en"
     now = d.now
     sh = QColor(0, 0, 0, 70) if color.lightness() > 128 else QColor(255, 255, 255, 40)
     ctr = Qt.AlignHCenter | Qt.AlignVCenter
     if kind == "day":
         f = _font(font, 92 * k, 200, 26 * k)
-        name = DIAS[now.weekday()]
-        _text(p, QRectF(rect.x(), rect.y() + 1.5 * k, rect.width(), 110 * k), ctr, name, f, sh)
+        name = _day(now)
+        if not _OPT["outline"]:
+            _text(p, QRectF(rect.x(), rect.y() + 1.5 * k, rect.width(), 110 * k), ctr, name, f, sh)
         _text(p, QRectF(rect.x(), rect.y(), rect.width(), 110 * k), ctr, name, f, color)
         _text(p, QRectF(rect.x(), rect.y() + 112 * k, rect.width(), 30 * k), ctr,
-              f"{now.day} DE {MESES[now.month - 1].upper()}, {now.year}.", _font(font, 19 * k, 600, 3 * k), color)
+              (f"{_month(now).upper()} {now.day}, {now.year}." if en else
+               f"{now.day} DE {_month(now).upper()}, {now.year}."), _font(font, 19 * k, 600, 3 * k), color)
         _text(p, QRectF(rect.x(), rect.y() + 150 * k, rect.width(), 30 * k), ctr,
               f"- {now:%H:%M} -", _font(font, 19 * k, 600, 3 * k), color)
     elif kind == "clock":
         f = _font(font, 120 * k, 150 if font == "thin" else 700, 2 * k)
         _text(p, QRectF(rect.x(), rect.y(), rect.width(), 118 * k), ctr, f"{now:%H:%M}", f, color)
         _text(p, QRectF(rect.x(), rect.y() + 118 * k, rect.width(), 28 * k), ctr,
-              f"{DIAS_CURTO[now.weekday()]}, {now.day} de {MESES[now.month - 1]} {now.year}.",
+              (f"{_day(now).capitalize()}, {_month(now).capitalize()} {now.day} {now.year}." if en else
+               f"{DIAS_CURTO[now.weekday()]}, {now.day} de {MESES[now.month - 1]} {now.year}."),
               _font(font, 17 * k, 350), color)
     elif kind == "media":
         m = d.media
-        title = (m or {}).get("title") or "Nada tocando"
-        artist = (m or {}).get("artist") or "Abra o Spotify ou um vídeo"
+        title = (m or {}).get("title") or ("Nothing playing" if en else "Nada tocando")
+        artist = (m or {}).get("artist") or ("Open Spotify or a video" if en else "Abra o Spotify ou um vídeo")
         _text(p, QRectF(rect.x(), rect.y(), rect.width(), 26 * k), ctr, artist, _font(font, 17 * k, 350), color)
         _text(p, QRectF(rect.x(), rect.y() + 24 * k, rect.width(), 26 * k), ctr, title, _font(font, 17 * k, 350), color)
         y = rect.y() + 58 * k
@@ -486,12 +556,12 @@ def paint_widget(p: QPainter, kind: str, rect: QRectF, d: WidgetData, color: QCo
         import calendar as _cal
         pad = 14 * k
         _text(p, QRectF(rect.x() + pad, rect.y() + 8 * k, rect.width() - 2 * pad, 26 * k),
-              Qt.AlignLeft | Qt.AlignVCenter, f"{MESES[now.month - 1].capitalize()} {now.year}",
+              Qt.AlignLeft | Qt.AlignVCenter, f"{_month(now).capitalize()} {now.year}",
               _font(font, 15 * k, 700), color)
         cw = (rect.width() - 2 * pad) / 7
         top = rect.y() + 38 * k
         f = _font(font, 11 * k, 600)
-        for i, dname in enumerate("STQQSSD"):
+        for i, dname in enumerate("MTWTFSS" if en else "STQQSSD"):
             _text(p, QRectF(rect.x() + pad + i * cw, top, cw, 18 * k), ctr, dname, f,
                   QColor(color.red(), color.green(), color.blue(), 150))
         weeks = _cal.Calendar(0).monthdayscalendar(now.year, now.month)
@@ -517,7 +587,7 @@ def paint_widget(p: QPainter, kind: str, rect: QRectF, d: WidgetData, color: QCo
         p.setClipPath(path)
         p.fillRect(head, accent)
         p.restore()
-        _text(p, head.adjusted(14 * k, 0, 0, 0), Qt.AlignLeft | Qt.AlignVCenter, "Nota",
+        _text(p, head.adjusted(14 * k, 0, 0, 0), Qt.AlignLeft | Qt.AlignVCenter, "Note" if en else "Nota",
               _font("bold", 13 * k, 800), QColor("#111111") if accent.lightness() > 150 else QColor("#FFFFFF"))
         _text(p, QRectF(rect.x() + 14 * k, head.bottom() + 8 * k, rect.width() - 28 * k, rect.height() - 50 * k),
               Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap, d.note or "Escreva sua nota na aba Personalizar",
@@ -526,9 +596,9 @@ def paint_widget(p: QPainter, kind: str, rect: QRectF, d: WidgetData, color: QCo
         size = d.bin_bytes
         txt = f"{size / 1024 ** 3:.1f} GB" if size > 1024 ** 3 else f"{size / 1024 ** 2:.0f} MB"
         _text(p, QRectF(rect.x(), rect.y() + 6 * k, rect.width() - 44 * k, 24 * k), Qt.AlignRight | Qt.AlignVCenter,
-              "LIXEIRA", _font(font, 17 * k, 650), color)
+              "RECYCLE BIN" if en else "LIXEIRA", _font(font, 17 * k, 650), color)
         _text(p, QRectF(rect.x(), rect.y() + 30 * k, rect.width() - 44 * k, 34 * k), Qt.AlignRight | Qt.AlignTop,
-              f"{d.bin_files} ARQUIVOS\n{txt}", _font(font, 11 * k, 500), color)
+              f"{d.bin_files} {'FILES' if en else 'ARQUIVOS'}\n{txt}", _font(font, 11 * k, 500), color)
         bx = QRectF(rect.right() - 34 * k, rect.y() + 12 * k, 26 * k, 34 * k)
         p.setPen(QPen(accent, 2 * k))
         p.setBrush(Qt.NoBrush)
@@ -559,6 +629,11 @@ def widget_rects(cfg: dict, w: float, h: float) -> dict:
         k = k0 * it["s"]
         out[kind] = (QRectF(it["x"] * w - bw * k / 2, it["y"] * h - bh * k / 2, bw * k, bh * k), k)
     return out
+
+
+def opts_of(cfg: dict) -> dict:
+    return {"outline": int(cfg.get("outline", 0) or 0), "lang": cfg.get("lang", "pt") or "pt",
+            "ocolor": cfg.get("ocolor", "")}
 
 
 def colors_of(cfg: dict) -> tuple:
@@ -602,7 +677,7 @@ class DesktopOverlay(QWidget):
         p.setOpacity(max(0.2, cfg.get("opacity", 90) / 100))
         self.hot = {}
         for kind, (r, k) in widget_rects(cfg, self.width(), self.height()).items():
-            paint_widget(p, kind, r, self.data, color, accent, font, k, self.hot)
+            paint_widget(p, kind, r, self.data, color, accent, font, k, self.hot, opts_of(cfg))
         p.end()
 
     def mouseReleaseEvent(self, e) -> None:
@@ -685,7 +760,7 @@ class WidgetPreview(QWidget):
         p.setOpacity(max(0.2, cfg.get("opacity", 90) / 100))
         rects = self._rects()
         for kind, (r, k) in rects.items():
-            paint_widget(p, kind, r, self.data, color, accent, font, k)
+            paint_widget(p, kind, r, self.data, color, accent, font, k, None, opts_of(cfg))
         p.setOpacity(1)
         for kind, (r, k) in rects.items():
             if kind == self.sel:
@@ -917,6 +992,33 @@ class PersonalizePage(QWidget):
         self.opacity.valueChanged.connect(lambda v: self._set("opacity", v))
         opts.addWidget(self.opacity)
         mv.addLayout(opts)
+        opts2 = QHBoxLayout()
+        opts2.setSpacing(6)
+        lb = QLabel("Contorno")
+        lb.setStyleSheet("background: transparent; font-size: 12px; font-weight: 600;")
+        opts2.addWidget(lb)
+        self.outline_btns = []
+        ogrp = QButtonGroup(self)
+        for val, label in ((0, "Sem"), (1, "Fino"), (2, "Grosso")):
+            b = self._chip(label)
+            b.clicked.connect(lambda _c=False, v=val: self._set("outline", v))
+            ogrp.addButton(b)
+            opts2.addWidget(b)
+            self.outline_btns.append((val, b))
+        opts2.addSpacing(18)
+        lb = QLabel("Idioma")
+        lb.setStyleSheet("background: transparent; font-size: 12px; font-weight: 600;")
+        opts2.addWidget(lb)
+        self.lang_btns = []
+        lgrp = QButtonGroup(self)
+        for val, label in (("pt", "Português"), ("en", "English")):
+            b = self._chip(label)
+            b.clicked.connect(lambda _c=False, v=val: self._set("lang", v))
+            lgrp.addButton(b)
+            opts2.addWidget(b)
+            self.lang_btns.append((val, b))
+        opts2.addStretch(1)
+        mv.addLayout(opts2)
         root.addWidget(mid, 1)
 
         # ---------- lista de widgets ----------
@@ -1035,6 +1137,11 @@ class PersonalizePage(QWidget):
             b.setChecked(key == font)
         for c, b in self.color_btns:
             b.setChecked(c == self.cfg.get("color", ""))
+        o = opts_of(self.cfg)
+        for v, b in self.outline_btns:
+            b.setChecked(v == o["outline"])
+        for v, b in self.lang_btns:
+            b.setChecked(v == o["lang"])
         self._refresh_all()
 
     def _refresh_all(self) -> None:
@@ -1228,7 +1335,7 @@ class StyleCard(QPushButton):
         color, accent, font = colors_of(cfg)
         p.translate(th.topLeft())
         for kind, (wr, k) in widget_rects(cfg, th.width(), th.height()).items():
-            paint_widget(p, kind, wr, self.data, color, accent, font, k)
+            paint_widget(p, kind, wr, self.data, color, accent, font, k, None, opts_of(cfg))
         p.restore()
         p.setPen(QColor(v3.TEXT) if hasattr(v3, "TEXT") else QColor("#EEF1F8"))
         p.setFont(_font("bold", 14, 800))
