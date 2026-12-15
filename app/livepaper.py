@@ -20,7 +20,7 @@ if sys.getwindowsversion().build < 10240:
 
 import winreg
 from PySide6.QtCore import QElapsedTimer, QEasingCurve, QEvent, QObject, QProcess, QRect, QRectF, QSize, Qt, QTimer, QUrl, QVariantAnimation, Signal
-from PySide6.QtGui import (QColor, QDesktopServices, QFont, QIcon, QImage, QLinearGradient, QMovie,
+from PySide6.QtGui import (QColor, QDesktopServices, QFontDatabase, QFont, QIcon, QImage, QLinearGradient, QMovie,
                            QPainter, QPainterPath, QPen, QPixmap)
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QSoundEffect, QVideoSink
 try:
@@ -60,7 +60,7 @@ def load_web() -> bool:
     return QWebEngineView is not None
 
 APP_NAME = "SouzaPaper"
-APP_VERSION = "3.5.1"
+APP_VERSION = "3.6.0"
 SERVER_NAME = "SouzaPaper-singleton"
 APP_DIR = Path(os.environ.get("APPDATA", Path.home())) / APP_NAME
 THUMB_DIR = APP_DIR / "thumbs"
@@ -869,7 +869,7 @@ class Thumbnailer(QObject):
 
 # ======================= UI =======================
 STYLE = """
-* { font-family: 'Segoe UI Variable Display', 'Segoe UI'; font-size: 13px; color: #E8EEFA; }
+* { font-family: 'Inter', 'Segoe UI Variable Display', 'Segoe UI'; font-size: 13px; font-weight: 500; color: #E8EEFA; }
 QMainWindow, QWidget#page, QDialog { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #070B14, stop:1 #04060C); }
 QFrame#sidebar { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #0A1226, stop:1 #05080F);
                  border-right: 1px solid rgba(56,140,255,0.16); border-top-right-radius: 18px; border-bottom-right-radius: 18px; }
@@ -1839,31 +1839,80 @@ class GalleryPage(QWidget):
         self.grid.currentItemChanged.connect(lambda *_: self.update_detail())
         self.grid.itemDoubleClicked.connect(lambda *_: self.download_selected(True))
         self.grid.setItemDelegate(HeartDelegate(self))
+        self.grid.setSpacing(6)
+        self.grid.setStyleSheet(
+            "QListWidget { background: transparent; border: none; outline: 0; }"
+            "QListWidget::item { border-radius: 14px; padding: 6px 6px 8px 6px; color: #A1A1AA; }"
+            "QListWidget::item:hover { background: #16161B; color: #F5F5F7; }"
+            "QListWidget::item:selected { background: #1A2030; color: #F5F5F7; }")
         body.addWidget(self.grid, 1)
 
-        card = QFrame(objectName="card")
-        card.setFixedWidth(330)
+        P = v3.PANEL
+        card = QFrame(objectName="detailpanel")
+        card.setFixedWidth(360)
+        card.setStyleSheet("QFrame#detailpanel { background: %s; border-radius: 16px;"
+                           " border: 1px solid rgba(255,255,255,0.05); }"
+                           "QFrame#detailpanel QLabel { background: transparent; border: none; }" % P["bg"])
         cv = QVBoxLayout(card)
-        cv.setContentsMargins(14, 14, 14, 14)
-        self.preview = QLabel(alignment=Qt.AlignCenter)
-        self.preview.setFixedSize(300, 169)
+        cv.setContentsMargins(16, 16, 16, 14)
+        cv.setSpacing(0)
+        head = QHBoxLayout()
+        cap = QLabel("DETALHES DO WALLPAPER")
+        cap.setStyleSheet("color: %s; font-size: 11px; font-weight: 700; letter-spacing: 0.8px;" % P["muted"])
+        head.addWidget(cap)
+        head.addStretch(1)
+        self.d_status = QLabel("Na biblioteca")
+        self.d_status.setStyleSheet("QLabel { background: rgba(47,182,124,0.12); color: #4CC38A; border-radius: 9px;"
+                                    " padding: 3px 9px; font-size: 11px; font-weight: 600; }")
+        self.d_status.hide()
+        head.addWidget(self.d_status)
+        cv.addLayout(head)
+        cv.addSpacing(12)
+        self.preview = v3.RoundedPreview(186)
+        cv.addWidget(self.preview)
+        cv.addSpacing(14)
         self.d_name = QLabel("Nenhum selecionado", wordWrap=True)
-        self.d_name.setStyleSheet("font-size:17px; font-weight:700;")
-        self.d_info = QLabel("", objectName="muted", wordWrap=True)
+        self.d_name.setStyleSheet("color: %s; font-size: 20px; font-weight: 700;" % P["text"])
+        cv.addWidget(self.d_name)
+        cv.addSpacing(4)
+        self.d_info = QLabel("", wordWrap=True)
+        self.d_info.setStyleSheet("color: %s; font-size: 13px; font-weight: 500;" % P["muted"])
+        cv.addWidget(self.d_info)
+        cv.addSpacing(14)
+        cards = QHBoxLayout()
+        cards.setSpacing(8)
+        self.d_format = v3.InfoCard("Formato")
+        self.d_size = v3.InfoCard("Tamanho")
+        cards.addWidget(self.d_format)
+        cards.addWidget(self.d_size)
+        cv.addLayout(cards)
+        cv.addSpacing(14)
         self.progress = QProgressBar()
         self.progress.setTextVisible(True)
+        self.progress.setFixedHeight(8)
+        self.progress.setStyleSheet("QProgressBar { background: %s; border: none; border-radius: 4px; color: transparent; }"
+                                    "QProgressBar::chunk { background: %s; border-radius: 4px; }" % (P["card"], P["blue"]))
         self.progress.hide()
-        self.apply_btn = QPushButton("Baixar e aplicar", objectName="primary")
+        cv.addWidget(self.progress)
+        self.apply_btn = QPushButton("Aplicar wallpaper")
+        v3.style_primary(self.apply_btn)
         self.apply_btn.clicked.connect(lambda: self.download_selected(True))
-        self.dl_btn = QPushButton("Só baixar para a biblioteca")
-        self.dl_btn.clicked.connect(lambda: self.download_selected(False))
-        self.del_btn = QPushButton("Remover da galeria (todos)")
-        self.del_btn.clicked.connect(self.unpublish_selected)
-        self.fav_btn = QPushButton("♡  Favoritar")
+        self.fav_btn = QPushButton("Adicionar aos favoritos")
+        v3.style_secondary(self.fav_btn, "heart")
         self.fav_btn.clicked.connect(self.toggle_fav_selected)
-        for w in (self.preview, self.d_name, self.d_info, self.progress, self.apply_btn, self.fav_btn, self.dl_btn,
-                  self.del_btn):
-            cv.addWidget(w)
+        self.dl_btn = QPushButton("Só baixar para a biblioteca")
+        v3.style_secondary(self.dl_btn, "download")
+        self.dl_btn.clicked.connect(lambda: self.download_selected(False))
+        self.del_btn = QPushButton("Remover da galeria")
+        v3.style_danger_link(self.del_btn)
+        self.del_btn.clicked.connect(self.unpublish_selected)
+        btns = QVBoxLayout()
+        btns.setSpacing(8)
+        for w in (self.apply_btn, self.fav_btn, self.dl_btn):
+            btns.addWidget(w)
+        cv.addLayout(btns)
+        cv.addSpacing(6)
+        cv.addWidget(self.del_btn, 0, Qt.AlignHCenter)
         cv.addStretch(1)
         body.addWidget(card)
         v.addLayout(body, 1)
@@ -2158,28 +2207,34 @@ class GalleryPage(QWidget):
         self.dl_btn.setEnabled(has)
         self.fav_btn.setEnabled(has)
         fav = has and f"g:{item.data(Qt.UserRole)}" in self.main.config.data["favorites"]
-        self.fav_btn.setText("♥  Remover dos favoritos" if fav else "♡  Favoritar")
+        self.fav_btn.setText("Remover dos favoritos" if fav else "Adicionar aos favoritos")
+        self.fav_btn.setIcon(v3.icon_pixmap("heart", "#EF7777" if fav else v3.PANEL["text"]))
         self.del_btn.setVisible(has and self.is_admin)
         if not has:
-            self.preview.setPixmap(placeholder_pixmap("Galeria").scaled(300, 169))
+            self.preview.setPixmap(QPixmap())
+            self.d_status.hide()
+            self.d_format.set_value("—")
+            self.d_size.set_value("—")
             self.d_name.setText("Nenhum selecionado")
-            self.d_info.setText("Escolha um wallpaper e clique em Baixar e aplicar.")
+            self.d_info.setText("Escolha um wallpaper na grade para ver os detalhes.")
             self.progress.setVisible(self.publisher.busy)
             self.dl_btn.show()
             return
         wid = item.data(Qt.UserRole)
         w = self.entries[wid]
-        icon = item.icon().pixmap(240, 135)
-        self.preview.setPixmap(icon.scaled(300, 169, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        tf = self._thumb_file(wid)
+        self.preview.setPixmap(QPixmap(str(tf)) if tf.exists() else item.icon().pixmap(240, 135))
         self.d_name.setText(w.get("title", wid))
-        tipo = {"video": "Vídeo animado", "gif": "GIF animado", "image": "Imagem"}.get(w.get("kind"), "")
+        tipo = "Wallpaper animado" if self.is_animated(w) else "Wallpaper estático"
         extra = ""
         if w.get("width") and w.get("height"):
-            extra = f"  •  {w['width']}x{w['height']}" + ("  •  em pé" if w.get("orientation") == "portrait" else "")
+            extra = f"  •  {w['width']}×{w['height']}" + ("  •  em pé" if w.get("orientation") == "portrait" else "")
         baixado = self.local_path(wid).exists()
-        self.d_info.setText(f"{tipo}  •  {human_size(int(w.get('size', 0)))}{extra}"
-                            + ("\n✓ Já está na sua biblioteca" if baixado else ""))
-        self.apply_btn.setText("Aplicar" if baixado else "Baixar e aplicar")
+        self.d_info.setText(tipo + extra)
+        self.d_format.set_value({"video": "Vídeo", "gif": "GIF", "image": "Imagem"}.get(w.get("kind"), "—"))
+        self.d_size.set_value(human_size(int(w.get("size", 0))) if w.get("size") else "—")
+        self.d_status.setVisible(baixado)
+        self.apply_btn.setText("Aplicar wallpaper" if baixado else "Baixar e aplicar")
         self.dl_btn.setVisible(not baixado)
         busy = wid in self.downloading
         self.progress.setVisible(busy or self.publisher.busy)
@@ -2307,7 +2362,7 @@ class MainWindow(QMainWindow):
         h.setContentsMargins(0, 0, 0, 0)
         h.setSpacing(0)
         self.sidebar = v3.PillNav(QPixmap(str(ASSETS / "logo.png")),
-                                  [("home", "Início"), ("explore", "Explorar"), ("heart", "Favoritos"),
+                                  [("home", "Início"), ("explore", "Explorar"),
                                    ("download", "Downloads"), ("sparkle", "Melhorar"), ("monitor", "Monitores"),
                                    ("gear", "Ajustes")], lambda: self.go(0))
         self.sidebar.navigate.connect(lambda i: self.pages.setCurrentIndex(i))
@@ -2317,12 +2372,11 @@ class MainWindow(QMainWindow):
         self.gallery = GalleryPage(self)
         self.pages.addWidget(self._build_home())        # 0
         self.pages.addWidget(self.gallery)               # 1
-        self.pages.addWidget(self._build_favorites())    # 2
-        self.pages.addWidget(self._build_library())      # 3
+        self.pages.addWidget(self._build_library())      # 2 (biblioteca + favoritos)
         self.enhance = EnhancePage(self, APP_DIR, ENHANCED_DIR)
-        self.pages.addWidget(self.enhance)               # 4
-        self.pages.addWidget(self._build_monitors())     # 5
-        self.pages.addWidget(self._build_settings())     # 6
+        self.pages.addWidget(self.enhance)               # 3
+        self.pages.addWidget(self._build_monitors())     # 4
+        self.pages.addWidget(self._build_settings())     # 5
         h.addWidget(self.pages, 1)
         self.setCentralWidget(root)
         self.statusBar().setStyleSheet("background:#0B0B0E; color:#8B8D98;")
@@ -2413,10 +2467,10 @@ class MainWindow(QMainWindow):
         self.pause_btn.clicked.connect(lambda: (self.toggle_pause(), self.refresh_home()))
         top.addWidget(self.pause_btn)
         fav = v3.IconButton("heart", "Favoritos")
-        fav.clicked.connect(lambda: self.go(2))
+        fav.clicked.connect(self.open_favorites)
         top.addWidget(fav)
         cfg = v3.IconButton("gear", "Configurações")
-        cfg.clicked.connect(lambda: self.go(6))
+        cfg.clicked.connect(lambda: self.go(5))
         top.addWidget(cfg)
         v.addLayout(top)
 
@@ -2457,10 +2511,21 @@ class MainWindow(QMainWindow):
             self.drift.set_images(imgs)
         return len(self.drift.images)
 
+    def open_favorites(self) -> None:
+        self.go(2)
+        self.lib_tab(1)
+
+    def lib_tab(self, i: int) -> None:
+        self.lib_stack.setCurrentIndex(i)
+        for j, b in enumerate(self.lib_tabs):
+            b.setChecked(j == i)
+        if i == 1:
+            self.refresh_home(force=True)
+
     def _build_favorites(self) -> QWidget:
         page, v = self._scroll_page()
-        v.addWidget(QLabel("Favoritos", objectName="h1"))
-        v.addWidget(QLabel("Toque no coração de qualquer wallpaper para guardar aqui.", objectName="muted"))
+        v.addWidget(QLabel("Toque no coração de qualquer wallpaper (Explorar ou Início) para guardar aqui.",
+                           objectName="muted"))
         self.fav_grid = v3.CardRow(4)
         v.addWidget(self.fav_grid)
         v.addStretch(1)
@@ -2536,7 +2601,7 @@ class MainWindow(QMainWindow):
                 self.sidebar.promo.set_image(imgs[0])
             paused = self.manager.manual_pause
             self.pause_btn.set_icon("play" if paused else "pause")
-        elif idx == 2:
+        elif idx == 2 and self.lib_stack.currentIndex() == 1:
             gal = [k[2:] for k in favs if k.startswith("g:")]
             lib = [k for k in favs if not k.startswith("g:") and Path(k).exists()]
             self.fav_grid.set_cards((base, favs), lambda: self._gallery_cards(gal) + self._library_cards(lib),
@@ -2548,7 +2613,20 @@ class MainWindow(QMainWindow):
         v = QVBoxLayout(page)
         v.setContentsMargins(24, 20, 24, 16)
         top = QHBoxLayout()
-        top.addWidget(QLabel("Biblioteca", objectName="h1"))
+        top.addWidget(QLabel("Downloads", objectName="h1"))
+        top.addSpacing(16)
+        self.lib_tabs = []
+        for i, label in enumerate(("Biblioteca", "Favoritos")):
+            b = QPushButton(label, checkable=True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setStyleSheet("QPushButton { background: transparent; border: none; border-radius: 10px;"
+                            " padding: 7px 16px; color: #A1A1AA; font-weight: 600; }"
+                            "QPushButton:hover { color: #F5F5F7; }"
+                            "QPushButton:checked { color: #F5F5F7; background: #202127; }")
+            b.clicked.connect(lambda _=False, i=i: self.lib_tab(i))
+            top.addWidget(b)
+            self.lib_tabs.append(b)
+        self.lib_tabs[0].setChecked(True)
         top.addStretch(1)
         self.search = QLineEdit(placeholderText="Buscar...")
         self.search.setFixedWidth(240)
@@ -2559,6 +2637,11 @@ class MainWindow(QMainWindow):
             b.clicked.connect(fn)
             top.addWidget(b)
         v.addLayout(top)
+        self.lib_stack = QStackedWidget()
+        v.addWidget(self.lib_stack, 1)
+        lib_page = QWidget()
+        v = QVBoxLayout(lib_page)
+        v.setContentsMargins(0, 8, 0, 0)
         v.addWidget(BannerLabel(190))
         tipos = "vídeos, GIFs, imagens ou HTML" if HAS_WEB else "vídeos, GIFs ou imagens"
         v.addWidget(QLabel(f"Arraste {tipos} para cá ou use ＋ Arquivos. Dê dois cliques para aplicar.",
@@ -2612,6 +2695,8 @@ class MainWindow(QMainWindow):
         cv.addStretch(1)
         body.addWidget(card)
         v.addLayout(body, 1)
+        self.lib_stack.addWidget(lib_page)
+        self.lib_stack.addWidget(self._build_favorites())
         self.update_detail()
         return page
 
@@ -2846,7 +2931,8 @@ class MainWindow(QMainWindow):
         target = None if self.config.data["clone_mode"] else self.mon_selected
         idx = self.target.findData(target)
         self.target.setCurrentIndex(max(idx, 0))
-        self.go(3)
+        self.go(2)
+        self.lib_tab(0)
         self.statusBar().showMessage("Escolha um wallpaper e clique em Aplicar.", 5000)
 
     def remove_selected_monitor(self) -> None:
@@ -3207,6 +3293,10 @@ def main() -> int:
 
     lower_priority()
     app = QApplication(sys.argv)
+    for ttf in sorted((ASSETS / "fonts").glob("*.ttf")):
+        if QFontDatabase.addApplicationFont(str(ttf)) < 0:
+            log.warning("Fonte nao carregou: %s", ttf.name)
+    app.setFont(QFont("Inter", 10))
     app.setApplicationName(APP_NAME)
     app.setQuitOnLastWindowClosed(False)
     app.setStyleSheet(STYLE + (GLASS_STYLE if glass_enabled() else ""))

@@ -1739,3 +1739,111 @@ class SpotlightCard(QWidget):
         p.setPen(QColor("#FFFFFF"))
         p.drawText(br, Qt.AlignCenter, self.cta)
         p.end()
+
+
+# ---------------------------------------------------------------------------
+# Painel de detalhes (aba Explorar)
+# ---------------------------------------------------------------------------
+PANEL = {"bg": "#111114", "card": "#19191F", "btn2": "#202127", "blue": "#3978F6",
+         "text": "#F5F5F7", "muted": "#A1A1AA", "danger": "#EF7777"}
+
+
+def icon_pixmap(name: str, color: str, size: int = 18) -> QPixmap:
+    """Icone de linha como QPixmap (para QPushButton.setIcon)."""
+    pm = QPixmap(size * 2, size * 2)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    draw_icon(p, name, QRectF(0, 0, size * 2, size * 2), QColor(color), 3.4)
+    p.end()
+    pm.setDevicePixelRatio(2)
+    return pm
+
+
+class RoundedPreview(QWidget):
+    """Previa grande com cantos arredondados (14px), preenchendo sem distorcer."""
+
+    def __init__(self, height: int = 186) -> None:
+        super().__init__()
+        self.pix = QPixmap()
+        self.setFixedHeight(height)
+
+    def setPixmap(self, pix: QPixmap) -> None:
+        self.pix = pix
+        self.update()
+
+    def paintEvent(self, _e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        r = QRectF(self.rect())
+        path = QPainterPath()
+        path.addRoundedRect(r, 14, 14)
+        p.setClipPath(path)
+        p.fillRect(r, QColor(PANEL["card"]))
+        if not self.pix.isNull():
+            s = self.pix.size().scaled(self.size(), Qt.KeepAspectRatioByExpanding)
+            p.drawPixmap(QRectF((r.width() - s.width()) / 2, (r.height() - s.height()) / 2, s.width(), s.height()),
+                         self.pix, QRectF(self.pix.rect()))
+        p.end()
+
+
+class InfoCard(QFrame):
+    """Cartaozinho de informacao: rotulo pequeno em cima, valor em baixo."""
+
+    def __init__(self, label: str) -> None:
+        super().__init__()
+        self.setObjectName("infocard")
+        self.setStyleSheet("QFrame#infocard { background: %s; border-radius: 12px; }" % PANEL["card"])
+        v = QVBoxLayout(self)
+        v.setContentsMargins(12, 10, 12, 10)
+        v.setSpacing(2)
+        cap = QLabel(label.upper())
+        cap.setAlignment(Qt.AlignCenter)
+        cap.setStyleSheet("background: transparent; color: %s; font-size: 10px; font-weight: 600;"
+                          " letter-spacing: 0.6px;" % PANEL["muted"])
+        self.value = QLabel("—")
+        self.value.setAlignment(Qt.AlignCenter)
+        self.value.setStyleSheet("background: transparent; color: %s; font-size: 14px; font-weight: 700;"
+                                 % PANEL["text"])
+        v.addWidget(cap)
+        v.addWidget(self.value)
+
+    def set_value(self, text: str) -> None:
+        self.value.setText(text)
+
+
+def style_primary(btn: QPushButton) -> None:
+    btn.setIcon(icon_pixmap("monitor", "#FFFFFF"))
+    btn.setIconSize(QSize(18, 18))
+    btn.setCursor(Qt.PointingHandCursor)
+    btn.setMinimumHeight(48)
+    btn.setStyleSheet(
+        "QPushButton { background: %s; color: #FFFFFF; border: none; border-radius: 12px;"
+        " font-size: 14px; font-weight: 600; padding: 0 16px; }"
+        "QPushButton:hover { background: #4A85F7; }"
+        "QPushButton:pressed { background: #2F6BE6; }"
+        "QPushButton:disabled { background: #26314A; color: rgba(255,255,255,0.45); }" % PANEL["blue"])
+
+
+def style_secondary(btn: QPushButton, icon: str = "") -> None:
+    if icon:
+        btn.setIcon(icon_pixmap(icon, PANEL["text"]))
+        btn.setIconSize(QSize(17, 17))
+    btn.setCursor(Qt.PointingHandCursor)
+    btn.setMinimumHeight(44)
+    btn.setStyleSheet(
+        "QPushButton { background: %s; color: %s; border: none; border-radius: 12px;"
+        " font-size: 13px; font-weight: 600; padding: 0 16px; }"
+        "QPushButton:hover { background: #27282F; }"
+        "QPushButton:pressed { background: #1C1D22; }"
+        "QPushButton:disabled { color: #5C5C66; }" % (PANEL["btn2"], PANEL["text"]))
+
+
+def style_danger_link(btn: QPushButton) -> None:
+    btn.setCursor(Qt.PointingHandCursor)
+    btn.setFlat(True)
+    btn.setStyleSheet(
+        "QPushButton { background: transparent; color: %s; border: none; font-size: 12px; font-weight: 600;"
+        " padding: 6px; }"
+        "QPushButton:hover { color: #F59B9B; text-decoration: underline; }" % PANEL["danger"])
