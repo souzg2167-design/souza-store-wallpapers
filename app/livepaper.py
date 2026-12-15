@@ -33,7 +33,7 @@ from PySide6.QtNetwork import (QLocalServer, QLocalSocket, QNetworkAccessManager
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox,
                                QDialog, QFileDialog, QFormLayout, QFrame,
                                QHBoxLayout, QLabel, QLineEdit, QListView,
-                               QListWidget, QListWidgetItem, QMainWindow, QMenu,
+                               QListWidget, QListWidgetItem, QMainWindow, QMenu, QStyledItemDelegate,
                                QMessageBox, QPlainTextEdit, QProgressBar, QProgressDialog, QScrollArea, QPushButton, QSlider,
                                QStackedLayout, QStackedWidget, QSystemTrayIcon,
                                QVBoxLayout, QWidget)
@@ -60,7 +60,7 @@ def load_web() -> bool:
     return QWebEngineView is not None
 
 APP_NAME = "SouzaPaper"
-APP_VERSION = "3.5.0"
+APP_VERSION = "3.5.1"
 SERVER_NAME = "SouzaPaper-singleton"
 APP_DIR = Path(os.environ.get("APPDATA", Path.home())) / APP_NAME
 THUMB_DIR = APP_DIR / "thumbs"
@@ -1708,6 +1708,59 @@ def is_thumb_name(name: str) -> bool:
     return ".thumb." in name.lower()
 
 
+class HeartDelegate(QStyledItemDelegate):
+    """Desenha um coracao no canto da miniatura; clicar nele favorita sem abrir o wallpaper."""
+
+    def __init__(self, page):
+        super().__init__(page.grid)
+        self.page = page
+
+    def heart_rect(self, option) -> QRectF:
+        r = option.rect
+        icon_w = 240
+        left = r.x() + (r.width() - icon_w) / 2
+        return QRectF(left + icon_w - 38, r.y() + 10, 30, 30)
+
+    def paint(self, p, option, index) -> None:
+        super().paint(p, option, index)
+        wid = index.data(Qt.UserRole)
+        fav = f"g:{wid}" in self.page.main.config.data["favorites"]
+        hr = self.heart_rect(option)
+        p.save()
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(0, 0, 0, 140))
+        p.drawRoundedRect(hr, 9, 9)
+        ir = hr.adjusted(7, 7, -7, -7)
+        if fav:
+            p.translate(ir.topLeft())
+            p.scale(ir.width() / 24, ir.height() / 24)
+            hp = QPainterPath()
+            hp.moveTo(12, 20)
+            hp.cubicTo(4, 15, 3, 11, 3, 8.5)
+            hp.cubicTo(3, 5.5, 5.5, 3.5, 8, 3.5)
+            hp.cubicTo(10, 3.5, 11.3, 4.8, 12, 6)
+            hp.cubicTo(12.7, 4.8, 14, 3.5, 16, 3.5)
+            hp.cubicTo(18.5, 3.5, 21, 5.5, 21, 8.5)
+            hp.cubicTo(21, 11, 20, 15, 12, 20)
+            p.fillPath(hp, v3.ACCENT)
+        else:
+            v3.draw_icon(p, "heart", ir, QColor("#EDEDF0"), 1.8)
+        p.restore()
+
+    def editorEvent(self, event, model, option, index) -> bool:
+        if event.type() == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton \
+                and self.heart_rect(option).contains(event.position()):
+            self.page.main.toggle_favorite(f"g:{index.data(Qt.UserRole)}")
+            self.page.update_detail()
+            self.page.grid.viewport().update()
+            return True
+        if event.type() in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick) \
+                and self.heart_rect(option).contains(event.position()):
+            return True
+        return super().editorEvent(event, model, option, index)
+
+
 class GalleryPage(QWidget):
     """Wallpapers publicados pela Souza Store (catalog.json num repositorio publico do GitHub)."""
 
@@ -1785,6 +1838,7 @@ class GalleryPage(QWidget):
         self.grid.setWordWrap(True)
         self.grid.currentItemChanged.connect(lambda *_: self.update_detail())
         self.grid.itemDoubleClicked.connect(lambda *_: self.download_selected(True))
+        self.grid.setItemDelegate(HeartDelegate(self))
         body.addWidget(self.grid, 1)
 
         card = QFrame(objectName="card")
@@ -1805,7 +1859,10 @@ class GalleryPage(QWidget):
         self.dl_btn.clicked.connect(lambda: self.download_selected(False))
         self.del_btn = QPushButton("Remover da galeria (todos)")
         self.del_btn.clicked.connect(self.unpublish_selected)
-        for w in (self.preview, self.d_name, self.d_info, self.progress, self.apply_btn, self.dl_btn, self.del_btn):
+        self.fav_btn = QPushButton("♡  Favoritar")
+        self.fav_btn.clicked.connect(self.toggle_fav_selected)
+        for w in (self.preview, self.d_name, self.d_info, self.progress, self.apply_btn, self.fav_btn, self.dl_btn,
+                  self.del_btn):
             cv.addWidget(w)
         cv.addStretch(1)
         body.addWidget(card)
@@ -2087,11 +2144,21 @@ class GalleryPage(QWidget):
         name = (entry.get("file") or "").lower()
         return entry.get("kind") in ("video", "gif") or name.endswith((".mp4", ".webm", ".mkv", ".mov", ".gif"))
 
+    def toggle_fav_selected(self) -> None:
+        item = self.grid.currentItem()
+        if item:
+            self.main.toggle_favorite(f"g:{item.data(Qt.UserRole)}")
+            self.update_detail()
+            self.grid.viewport().update()
+
     def update_detail(self) -> None:
         item = self.grid.currentItem()
         has = item is not None
         self.apply_btn.setEnabled(has)
         self.dl_btn.setEnabled(has)
+        self.fav_btn.setEnabled(has)
+        fav = has and f"g:{item.data(Qt.UserRole)}" in self.main.config.data["favorites"]
+        self.fav_btn.setText("♥  Remover dos favoritos" if fav else "♡  Favoritar")
         self.del_btn.setVisible(has and self.is_admin)
         if not has:
             self.preview.setPixmap(placeholder_pixmap("Galeria").scaled(300, 169))
