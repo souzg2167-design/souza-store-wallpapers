@@ -61,7 +61,7 @@ def load_web() -> bool:
     return QWebEngineView is not None
 
 APP_NAME = "SouzaPaper"
-APP_VERSION = "4.2.0"
+APP_VERSION = "4.2.1"
 SERVER_NAME = "SouzaPaper-singleton"
 APP_DIR = Path(os.environ.get("APPDATA", Path.home())) / APP_NAME
 THUMB_DIR = APP_DIR / "thumbs"
@@ -2713,6 +2713,9 @@ class MainWindow(QMainWindow):
         self.pages.addWidget(self._build_monitors())     # 4
         self.pages.addWidget(self._build_settings())     # 5
         h.addWidget(self.pages, 1)
+        # na tela inicial o menu some: so o botao Comecar entra no app
+        self.pages.currentChanged.connect(lambda i: self.sidebar.setVisible(i != 0))
+        self.sidebar.setVisible(self.pages.currentIndex() != 0)
         self.setCentralWidget(root)
         self.backdrop = SceneBackdrop(root)
         self.backdrop.set_scene(self.config.data.get("scene", ""))
