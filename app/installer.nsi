@@ -1,7 +1,7 @@
 Unicode true
 !include "MUI2.nsh"
 !define APPNAME "SouzaPaper"
-!define VERSION "3.6.1"
+!define VERSION "3.7.0"
 Name "${APPNAME}"
 OutFile "..\dist\SouzaPaper Setup ${VERSION}.exe"
 InstallDir "$LOCALAPPDATA\Programs\${APPNAME}"

@@ -31,7 +31,7 @@ except ImportError:  # sem o modulo: cai no caminho por CPU (mais pesado, mas fu
 from PySide6.QtNetwork import (QLocalServer, QLocalSocket, QNetworkAccessManager,
                                QNetworkReply, QNetworkRequest)
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox,
-                               QDialog, QFileDialog, QFormLayout, QFrame,
+                               QDialog, QFileDialog, QFormLayout, QFrame, QGridLayout,
                                QHBoxLayout, QLabel, QLineEdit, QListView,
                                QListWidget, QListWidgetItem, QMainWindow, QMenu, QStyledItemDelegate,
                                QMessageBox, QPlainTextEdit, QProgressBar, QProgressDialog, QScrollArea, QPushButton, QSlider,
@@ -60,7 +60,7 @@ def load_web() -> bool:
     return QWebEngineView is not None
 
 APP_NAME = "SouzaPaper"
-APP_VERSION = "3.6.1"
+APP_VERSION = "3.7.0"
 SERVER_NAME = "SouzaPaper-singleton"
 APP_DIR = Path(os.environ.get("APPDATA", Path.home())) / APP_NAME
 THUMB_DIR = APP_DIR / "thumbs"
@@ -2693,6 +2693,57 @@ class MainWindow(QMainWindow):
         cv.addWidget(self.target_lbl)
         cv.addWidget(self.target)
         cv.addWidget(self.apply_btn)
+        cv.addSpacing(6)
+        # ---- configuracoes de posicao (estilo Wallpaper Engine), ao vivo no monitor escolhido ----
+        sh = QHBoxLayout()
+        st = QLabel("Configurações")
+        st.setStyleSheet("color: %s; font-size: 13px; font-weight: 700;" % P["text"])
+        sh.addWidget(st)
+        line = QFrame()
+        line.setFixedHeight(1)
+        line.setStyleSheet("background: rgba(255,255,255,0.08);")
+        sh.addWidget(line, 1)
+        reset = QPushButton("Redefinir")
+        reset.setIcon(v3.icon_pixmap("arrow", P["muted"], 14))
+        reset.setCursor(Qt.PointingHandCursor)
+        reset.setStyleSheet("QPushButton { background: transparent; border: none; color: %s; font-weight: 600; }"
+                            "QPushButton:hover { color: %s; }" % (P["muted"], P["text"]))
+        reset.clicked.connect(lambda: self._pos_set(1.0, 0.0, 0.0))
+        sh.addWidget(reset)
+        cv.addLayout(sh)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(6)
+        self.pos_fit = QComboBox()
+        for k, label in FIT_MODES.items():
+            self.pos_fit.addItem({"fill": "Cobrir", "fit": "Ajustar", "stretch": "Esticar"}.get(k, label), k)
+        self.pos_fit.setCurrentIndex(self.pos_fit.findData(self.config.data["fit_mode"]))
+        self.pos_fit.currentIndexChanged.connect(self._pos_fit_changed)
+        self.pos_sliders = {}
+        rows = [("Alinhamento", None), ("Posição", ("x", -100, 100)), ("Vertical", ("y", -100, 100)),
+                ("Zoom", ("zoom", 100, 300))]
+        for r, (label, spec) in enumerate(rows):
+            lb = QLabel(label)
+            lb.setStyleSheet("color: %s; font-size: 12px; font-weight: 500;" % P["text"])
+            grid.addWidget(lb, r, 0)
+            if spec is None:
+                grid.addWidget(self.pos_fit, r, 1, 1, 2)
+                continue
+            key, lo, hi = spec
+            sl = QSlider(Qt.Horizontal, minimum=lo, maximum=hi)
+            val = QLabel("")
+            val.setFixedWidth(36)
+            val.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            val.setStyleSheet("color: %s; font-size: 12px; font-weight: 600;" % P["muted"])
+            sl.valueChanged.connect(lambda v, k=key, lbl=val: (lbl.setText(str(v)), self._pos_slid()))
+            grid.addWidget(sl, r, 1)
+            grid.addWidget(val, r, 2)
+            self.pos_sliders[key] = sl
+        cv.addLayout(grid)
+        self._pos_sync = False
+        self._pos_save = QTimer(self, singleShot=True, interval=600)
+        self._pos_save.timeout.connect(self.config.save)
+        self.target.currentIndexChanged.connect(lambda _i: self._pos_load())
         cv.addStretch(1)
         body.addWidget(card)
         v.addLayout(body, 1)
@@ -2797,6 +2848,45 @@ class MainWindow(QMainWindow):
                  if self.config.data["assignments"].get(m["device"]) == path]
         self.d_info.setText(f"Tipo: {kind_of(path)}  •  {size}\n{path}"
                             + (f"\n\nEm uso: {', '.join(using)}" if using else ""))
+
+    # ---- posicao do wallpaper no(s) monitor(es) do "Aplicar em" ----
+    def _pos_devices(self) -> list:
+        dev = None if self.config.data["clone_mode"] else self.target.currentData()
+        return [m["device"] for m in self.manager.monitors if dev is None or m["device"] == dev]
+
+    def _pos_load(self) -> None:
+        devs = self._pos_devices()
+        zoom, fx, fy = framing_of(self.config, devs[0]) if devs else (1.0, 0.0, 0.0)
+        self._pos_sync = True
+        self.pos_sliders["x"].setValue(int(round(fx * 100)))
+        self.pos_sliders["y"].setValue(int(round(fy * 100)))
+        self.pos_sliders["zoom"].setValue(int(round(zoom * 100)))
+        self._pos_sync = False
+        for k in ("x", "y", "zoom"):  # atualiza os numeros ao lado
+            self.pos_sliders[k].valueChanged.emit(self.pos_sliders[k].value())
+
+    def _pos_slid(self) -> None:
+        if self._pos_sync or not hasattr(self, "pos_sliders") or len(self.pos_sliders) < 3:
+            return
+        zoom = self.pos_sliders["zoom"].value() / 100
+        fx = self.pos_sliders["x"].value() / 100
+        fy = self.pos_sliders["y"].value() / 100
+        for dev in self._pos_devices():
+            self.manager.set_framing(dev, zoom, fx, fy, save=False)
+        self._pos_save.start()
+
+    def _pos_set(self, zoom: float, fx: float, fy: float) -> None:
+        self._pos_sync = True
+        self.pos_sliders["x"].setValue(int(fx * 100))
+        self.pos_sliders["y"].setValue(int(fy * 100))
+        self.pos_sliders["zoom"].setValue(int(zoom * 100))
+        self._pos_sync = False
+        self._pos_slid()
+
+    def _pos_fit_changed(self, _i=None) -> None:
+        self.set_opt("fit_mode", self.pos_fit.currentData(), True)
+        if hasattr(self, "fit") and self.fit.currentData() != self.pos_fit.currentData():
+            self.fit.setCurrentIndex(self.fit.findData(self.pos_fit.currentData()))
 
     def apply_selected(self) -> None:
         item = self.grid.currentItem()
@@ -3008,6 +3098,7 @@ class MainWindow(QMainWindow):
         self.target.setVisible(not clone)
         self.target_lbl.setVisible(not clone)
         self._update_monitor_info()
+        self._pos_load()
         self.update_detail()
 
     # ---------- settings ----------
@@ -3039,6 +3130,8 @@ class MainWindow(QMainWindow):
             self.fit.addItem(label, k)
         self.fit.setCurrentIndex(self.fit.findData(d["fit_mode"]))
         self.fit.currentIndexChanged.connect(lambda _: self.set_opt("fit_mode", self.fit.currentData(), True))
+        self.fit.currentIndexChanged.connect(
+            lambda _: self.pos_fit.setCurrentIndex(self.pos_fit.findData(self.fit.currentData())))
         form.addRow("Ajuste", self.fit)
 
         self.theme_box = v3.Swatches([(k, lbl, c) for k, (lbl, c) in ACCENTS.items()],
