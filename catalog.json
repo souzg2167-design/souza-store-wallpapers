@@ -1,7 +1,17 @@
 {
   "version": 1,
-  "updated": "2026-12-15T20:55:23Z",
+  "updated": "2026-12-15T23:04:01Z",
   "wallpapers": [
+    {
+      "id": "xc4ilryycovk6js-hinata-hyuga-face-live-wallpaper-1-2-prob4",
+      "title": "Xc4IlrYYcovK6Js Hinata Hyuga Face Live Wallpaper(1) 2 prob4",
+      "kind": "video",
+      "file": "wallpapers/xc4ilryycovk6js-hinata-hyuga-face-live-wallpaper-1-2-prob4.mp4",
+      "thumb": "thumbs/xc4ilryycovk6js-hinata-hyuga-face-live-wallpaper-1-2-prob4.png",
+      "size": 9784762,
+      "sha256": "ba73ba6e0d9711415e8c058e7dcf7e86cc2220cd66f8fe7cd13092f13c28cd28",
+      "added": "2026-12-15T23:03:53Z"
+    },
     {
       "id": "rapucyh9d30dlec-solo-leveling-sung-jinwoo-2-prob4",
       "title": "rApUcyh9D30Dlec Solo Leveling   Sung Jinwoo 2 prob4",
