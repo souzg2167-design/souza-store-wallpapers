@@ -1,0 +1,1068 @@
+{
+ "packs": [
+  {
+   "id": "red-glass",
+   "name": "Red Glass",
+   "author": "Fythring",
+   "link": "http://www.rw-designer.com/cursor-set/redglass",
+   "license": "CC BY",
+   "animated": true,
+   "roles": {
+    "Arrow": "red_normal_select.ani",
+    "Help": "red_help_select.ani",
+    "AppStarting": "red_working_background.ani",
+    "Wait": "red_busy.ani",
+    "Crosshair": "red_precision_select.ani",
+    "IBeam": "red_text_select.ani",
+    "NWPen": "red_handwriting.cur",
+    "No": "red_unavailable.ani",
+    "SizeNS": "red_verti_resize.ani",
+    "SizeWE": "red_hori_resize.ani",
+    "SizeNWSE": "red_diag_resize.ani",
+    "SizeNESW": "red_diag_resize2.ani",
+    "SizeAll": "red_move.ani",
+    "UpArrow": "red_alternate_select.ani",
+    "Hand": "red_link_select.ani"
+   },
+   "hot": {
+    "Arrow": [
+     0.0,
+     0.0
+    ],
+    "Hand": [
+     0.1562,
+     0.0
+    ],
+    "IBeam": [
+     0.4688,
+     0.4688
+    ],
+    "Wait": [
+     0.0,
+     0.0
+    ],
+    "AppStarting": [
+     0.0,
+     0.0
+    ],
+    "No": [
+     0.0,
+     0.0
+    ],
+    "Help": [
+     0.0,
+     0.0
+    ],
+    "SizeAll": [
+     0.4688,
+     0.5
+    ],
+    "SizeWE": [
+     0.4688,
+     0.4688
+    ],
+    "SizeNWSE": [
+     0.5,
+     0.4688
+    ],
+    "Crosshair": [
+     0.4375,
+     0.4688
+    ],
+    "NWPen": [
+     0.0,
+     0.0
+    ]
+   },
+   "added": "2026-12-24T18:30:00Z"
+  },
+  {
+   "id": "oreo-blue",
+   "name": "Oreo Blue",
+   "author": "varlesh e niivu",
+   "link": "https://github.com/varlesh/oreo-cursors",
+   "license": "GPL-2.0",
+   "animated": true,
+   "roles": {
+    "Arrow": "normal-select.cur",
+    "Help": "help-select.cur",
+    "AppStarting": "working-in-background.ani",
+    "Wait": "busy.ani",
+    "Crosshair": "precision-select.cur",
+    "IBeam": "text-select.cur",
+    "NWPen": "handwriting.cur",
+    "No": "unavailable.cur",
+    "SizeNS": "vertical-resize.cur",
+    "SizeWE": "horizontal-resize.cur",
+    "SizeNWSE": "diagonal-resize-1.cur",
+    "SizeNESW": "diagonal-resize-2.cur",
+    "SizeAll": "move.cur",
+    "UpArrow": "alt-select.cur",
+    "Hand": "link-select.cur"
+   },
+   "hot": {
+    "Arrow": [
+     0.25,
+     0.0312
+    ],
+    "Hand": [
+     0.4062,
+     0.125
+    ],
+    "IBeam": [
+     0.4688,
+     0.4688
+    ],
+    "Wait": [
+     0.4688,
+     0.4688
+    ],
+    "AppStarting": [
+     0.25,
+     0.0312
+    ],
+    "No": [
+     0.25,
+     0.0312
+    ],
+    "Help": [
+     0.25,
+     0.0312
+    ],
+    "SizeAll": [
+     0.4688,
+     0.4688
+    ],
+    "SizeWE": [
+     0.4688,
+     0.4688
+    ],
+    "SizeNWSE": [
+     0.4688,
+     0.4688
+    ],
+    "Crosshair": [
+     0.4688,
+     0.4688
+    ],
+    "NWPen": [
+     0.1562,
+     0.8125
+    ]
+   },
+   "added": "2026-12-24T18:30:00Z"
+  },
+  {
+   "id": "oreo-black",
+   "name": "Oreo Black",
+   "author": "varlesh e niivu",
+   "link": "https://github.com/varlesh/oreo-cursors",
+   "license": "GPL-2.0",
+   "animated": true,
+   "roles": {
+    "Arrow": "normal-select.cur",
+    "Help": "help-select.cur",
+    "AppStarting": "working-in-background.ani",
+    "Wait": "busy.ani",
+    "Crosshair": "precision-select.cur",
+    "IBeam": "text-select.cur",
+    "NWPen": "handwriting.cur",
+    "No": "unavailable.cur",
+    "SizeNS": "vertical-resize.cur",
+    "SizeWE": "horizontal-resize.cur",
+    "SizeNWSE": "diagonal-resize-1.cur",
+    "SizeNESW": "diagonal-resize-2.cur",
+    "SizeAll": "move.cur",
+    "UpArrow": "alt-select.cur",
+    "Hand": "link-select.cur"
+   },
+   "hot": {
+    "Arrow": [
+     0.25,
+     0.0312
+    ],
+    "Hand": [
+     0.4062,
+     0.125
+    ],
+    "IBeam": [
+     0.4688,
+     0.4688
+    ],
+    "Wait": [
+     0.4688,
+     0.4688
+    ],
+    "AppStarting": [
+     0.25,
+     0.0312
+    ],
+    "No": [
+     0.25,
+     0.0312
+    ],
+    "Help": [
+     0.25,
+     0.0312
+    ],
+    "SizeAll": [
+     0.4688,
+     0.4688
+    ],
+    "SizeWE": [
+     0.4688,
+     0.4688
+    ],
+    "SizeNWSE": [
+     0.4688,
+     0.4688
+    ],
+    "Crosshair": [
+     0.4688,
+     0.4688
+    ],
+    "NWPen": [
+     0.1562,
+     0.8125
+    ]
+   },
+   "added": "2026-12-24T18:30:00Z"
+  },
+  {
+   "id": "oreo-dark",
+   "name": "Oreo Dark",
+   "author": "varlesh e niivu",
+   "link": "https://github.com/varlesh/oreo-cursors",
+   "license": "GPL-2.0",
+   "animated": true,
+   "roles": {
+    "Arrow": "normal-select.cur",
+    "Help": "help-select.cur",
+    "AppStarting": "working-in-background.ani",
+    "Wait": "busy.ani",
+    "Crosshair": "precision-select.cur",
+    "IBeam": "text-select.cur",
+    "NWPen": "handwriting.cur",
+    "No": "unavailable.cur",
+    "SizeNS": "vertical-resize.cur",
+    "SizeWE": "horizontal-resize.cur",
+    "SizeNWSE": "diagonal-resize-1.cur",
+    "SizeNESW": "diagonal-resize-2.cur",
+    "SizeAll": "move.cur",
+    "UpArrow": "alt-select.cur",
+    "Hand": "link-select.cur"
+   },
+   "hot": {
+    "Arrow": [
+     0.25,
+     0.0312
+    ],
+    "Hand": [
+     0.4062,
+     0.125
+    ],
+    "IBeam": [
+     0.4688,
+     0.4688
+    ],
+    "Wait": [
+     0.4688,
+     0.4688
+    ],
+    "AppStarting": [
+     0.25,
+     0.0312
+    ],
+    "No": [
+     0.25,
+     0.0312
+    ],
+    "Help": [
+     0.25,
+     0.0312
+    ],
+    "SizeAll": [
+     0.4688,
+     0.4688
+    ],
+    "SizeWE": [
+     0.4688,
+     0.4688
+    ],
+    "SizeNWSE": [
+     0.4688,
+     0.4688
+    ],
+    "Crosshair": [
+     0.4688,
+     0.4688
+    ],
+    "NWPen": [
+     0.1562,
+     0.8125
+    ]
+   },
+   "added": "2026-12-24T18:30:00Z"
+  },
+  {
+   "id": "oreo-green",
+   "name": "Oreo Green",
+   "author": "varlesh e niivu",
+   "link": "https://github.com/varlesh/oreo-cursors",
+   "license": "GPL-2.0",
+   "animated": true,
+   "roles": {
+    "Arrow": "normal-select.cur",
+    "Help": "help-select.cur",
+    "AppStarting": "working-in-background.ani",
+    "Wait": "busy.ani",
+    "Crosshair": "precision-select.cur",
+    "IBeam": "text-select.cur",
+    "NWPen": "handwriting.cur",
+    "No": "unavailable.cur",
+    "SizeNS": "vertical-resize.cur",
+    "SizeWE": "horizontal-resize.cur",
+    "SizeNWSE": "diagonal-resize-1.cur",
+    "SizeNESW": "diagonal-resize-2.cur",
+    "SizeAll": "move.cur",
+    "UpArrow": "alt-select.cur",
+    "Hand": "link-select.cur"
+   },
+   "hot": {
+    "Arrow": [
+     0.25,
+     0.0312
+    ],
+    "Hand": [
+     0.4062,
+     0.125
+    ],
+    "IBeam": [
+     0.4688,
+     0.4688
+    ],
+    "Wait": [
+     0.4688,
+     0.4688
+    ],
+    "AppStarting": [
+     0.25,
+     0.0312
+    ],
+    "No": [
+     0.25,
+     0.0312
+    ],
+    "Help": [
+     0.25,
+     0.0312
+    ],
+    "SizeAll": [
+     0.4688,
+     0.4688
+    ],
+    "SizeWE": [
+     0.4688,
+     0.4688
+    ],
+    "SizeNWSE": [
+     0.4688,
+     0.4688
+    ],
+    "Crosshair": [
+     0.4688,
+     0.4688
+    ],
+    "NWPen": [
+     0.1562,
+     0.8125
+    ]
+   },
+   "added": "2026-12-24T18:30:00Z"
+  },
+  {
+   "id": "oreo-light",
+   "name": "Oreo Light",
+   "author": "varlesh e niivu",
+   "link": "https://github.com/varlesh/oreo-cursors",
+   "license": "GPL-2.0",
+   "animated": true,
+   "roles": {
+    "Arrow": "normal-select.cur",
+    "Help": "help-select.cur",
+    "AppStarting": "working-in-background.ani",
+    "Wait": "busy.ani",
+    "Crosshair": "precision-select.cur",
+    "IBeam": "text-select.cur",
+    "NWPen": "handwriting.cur",
+    "No": "unavailable.cur",
+    "SizeNS": "vertical-resize.cur",
+    "SizeWE": "horizontal-resize.cur",
+    "SizeNWSE": "diagonal-resize-1.cur",
+    "SizeNESW": "diagonal-resize-2.cur",
+    "SizeAll": "move.cur",
+    "UpArrow": "alt-select.cur",
+    "Hand": "link-select.cur"
+   },
+   "hot": {
+    "Arrow": [
+     0.25,
+     0.0312
+    ],
+    "Hand": [
+     0.4062,
+     0.125
+    ],
+    "IBeam": [
+     0.4688,
+     0.4688
+    ],
+    "Wait": [
+     0.4688,
+     0.4688
+    ],
+    "AppStarting": [
+     0.25,
+     0.0312
+    ],
+    "No": [
+     0.25,
+     0.0312
+    ],
+    "Help": [
+     0.25,
+     0.0312
+    ],
+    "SizeAll": [
+     0.4688,
+     0.4688
+    ],
+    "SizeWE": [
+     0.4688,
+     0.4688
+    ],
+    "SizeNWSE": [
+     0.4688,
+     0.4688
+    ],
+    "Crosshair": [
+     0.4688,
+     0.4688
+    ],
+    "NWPen": [
+     0.1562,
+     0.8125
+    ]
+   },
+   "added": "2026-12-24T18:30:00Z"
+  },
+  {
+   "id": "oreo-light-pink",
+   "name": "Oreo Light Pink",
+   "author": "varlesh e niivu",
+   "link": "https://github.com/varlesh/oreo-cursors",
+   "license": "GPL-2.0",
+   "animated": true,
+   "roles": {
+    "Arrow": "normal-select.cur",
+    "Help": "help-select.cur",
+    "AppStarting": "working-in-background.ani",
+    "Wait": "busy.ani",
+    "Crosshair": "precision-select.cur",
+    "IBeam": "text-select.cur",
+    "NWPen": "handwriting.cur",
+    "No": "unavailable.cur",
+    "SizeNS": "vertical-resize.cur",
+    "SizeWE": "horizontal-resize.cur",
+    "SizeNWSE": "diagonal-resize-1.cur",
+    "SizeNESW": "diagonal-resize-2.cur",
+    "SizeAll": "move.cur",
+    "UpArrow": "alt-select.cur",
+    "Hand": "link-select.cur"
+   },
+   "hot": {
+    "Arrow": [
+     0.25,
+     0.0312
+    ],
+    "Hand": [
+     0.4062,
+     0.125
+    ],
+    "IBeam": [
+     0.4688,
+     0.4688
+    ],
+    "Wait": [
+     0.4688,
+     0.4688
+    ],
+    "AppStarting": [
+     0.25,
+     0.0312
+    ],
+    "No": [
+     0.25,
+     0.0312
+    ],
+    "Help": [
+     0.25,
+     0.0312
+    ],
+    "SizeAll": [
+     0.4688,
+     0.4688
+    ],
+    "SizeWE": [
+     0.4688,
+     0.4688
+    ],
+    "SizeNWSE": [
+     0.4688,
+     0.4688
+    ],
+    "Crosshair": [
+     0.4688,
+     0.4688
+    ],
+    "NWPen": [
+     0.1562,
+     0.8125
+    ]
+   },
+   "added": "2026-12-24T18:30:00Z"
+  },
+  {
+   "id": "oreo-lime",
+   "name": "Oreo Lime",
+   "author": "varlesh e niivu",
+   "link": "https://github.com/varlesh/oreo-cursors",
+   "license": "GPL-2.0",
+   "animated": true,
+   "roles": {
+    "Arrow": "normal-select.cur",
+    "Help": "help-select.cur",
+    "AppStarting": "working-in-background.ani",
+    "Wait": "busy.ani",
+    "Crosshair": "precision-select.cur",
+    "IBeam": "text-select.cur",
+    "NWPen": "handwriting.cur",
+    "No": "unavailable.cur",
+    "SizeNS": "vertical-resize.cur",
+    "SizeWE": "horizontal-resize.cur",
+    "SizeNWSE": "diagonal-resize-1.cur",
+    "SizeNESW": "diagonal-resize-2.cur",
+    "SizeAll": "move.cur",
+    "UpArrow": "alt-select.cur",
+    "Hand": "link-select.cur"
+   },
+   "hot": {
+    "Arrow": [
+     0.25,
+     0.0312
+    ],
+    "Hand": [
+     0.4062,
+     0.125
+    ],
+    "IBeam": [
+     0.4688,
+     0.4688
+    ],
+    "Wait": [
+     0.4688,
+     0.4688
+    ],
+    "AppStarting": [
+     0.25,
+     0.0312
+    ],
+    "No": [
+     0.25,
+     0.0312
+    ],
+    "Help": [
+     0.25,
+     0.0312
+    ],
+    "SizeAll": [
+     0.4688,
+     0.4688
+    ],
+    "SizeWE": [
+     0.4688,
+     0.4688
+    ],
+    "SizeNWSE": [
+     0.4688,
+     0.4688
+    ],
+    "Crosshair": [
+     0.4688,
+     0.4688
+    ],
+    "NWPen": [
+     0.1562,
+     0.8125
+    ]
+   },
+   "added": "2026-12-24T18:30:00Z"
+  },
+  {
+   "id": "oreo-orange",
+   "name": "Oreo Orange",
+   "author": "varlesh e niivu",
+   "link": "https://github.com/varlesh/oreo-cursors",
+   "license": "GPL-2.0",
+   "animated": true,
+   "roles": {
+    "Arrow": "normal-select.cur",
+    "Help": "help-select.cur",
+    "AppStarting": "working-in-background.ani",
+    "Wait": "busy.ani",
+    "Crosshair": "precision-select.cur",
+    "IBeam": "text-select.cur",
+    "NWPen": "handwriting.cur",
+    "No": "unavailable.cur",
+    "SizeNS": "vertical-resize.cur",
+    "SizeWE": "horizontal-resize.cur",
+    "SizeNWSE": "diagonal-resize-1.cur",
+    "SizeNESW": "diagonal-resize-2.cur",
+    "SizeAll": "move.cur",
+    "UpArrow": "alt-select.cur",
+    "Hand": "link-select.cur"
+   },
+   "hot": {
+    "Arrow": [
+     0.25,
+     0.0312
+    ],
+    "Hand": [
+     0.4062,
+     0.125
+    ],
+    "IBeam": [
+     0.4688,
+     0.4688
+    ],
+    "Wait": [
+     0.4688,
+     0.4688
+    ],
+    "AppStarting": [
+     0.25,
+     0.0312
+    ],
+    "No": [
+     0.25,
+     0.0312
+    ],
+    "Help": [
+     0.25,
+     0.0312
+    ],
+    "SizeAll": [
+     0.4688,
+     0.4688
+    ],
+    "SizeWE": [
+     0.4688,
+     0.4688
+    ],
+    "SizeNWSE": [
+     0.4688,
+     0.4688
+    ],
+    "Crosshair": [
+     0.4688,
+     0.4688
+    ],
+    "NWPen": [
+     0.1562,
+     0.8125
+    ]
+   },
+   "added": "2026-12-24T18:30:00Z"
+  },
+  {
+   "id": "oreo-pink",
+   "name": "Oreo Pink",
+   "author": "varlesh e niivu",
+   "link": "https://github.com/varlesh/oreo-cursors",
+   "license": "GPL-2.0",
+   "animated": true,
+   "roles": {
+    "Arrow": "normal-select.cur",
+    "Help": "help-select.cur",
+    "AppStarting": "working-in-background.ani",
+    "Wait": "busy.ani",
+    "Crosshair": "precision-select.cur",
+    "IBeam": "text-select.cur",
+    "NWPen": "handwriting.cur",
+    "No": "unavailable.cur",
+    "SizeNS": "vertical-resize.cur",
+    "SizeWE": "horizontal-resize.cur",
+    "SizeNWSE": "diagonal-resize-1.cur",
+    "SizeNESW": "diagonal-resize-2.cur",
+    "SizeAll": "move.cur",
+    "UpArrow": "alt-select.cur",
+    "Hand": "link-select.cur"
+   },
+   "hot": {
+    "Arrow": [
+     0.25,
+     0.0312
+    ],
+    "Hand": [
+     0.4062,
+     0.125
+    ],
+    "IBeam": [
+     0.4688,
+     0.4688
+    ],
+    "Wait": [
+     0.4688,
+     0.4688
+    ],
+    "AppStarting": [
+     0.25,
+     0.0312
+    ],
+    "No": [
+     0.25,
+     0.0312
+    ],
+    "Help": [
+     0.25,
+     0.0312
+    ],
+    "SizeAll": [
+     0.4688,
+     0.4688
+    ],
+    "SizeWE": [
+     0.4688,
+     0.4688
+    ],
+    "SizeNWSE": [
+     0.4688,
+     0.4688
+    ],
+    "Crosshair": [
+     0.4688,
+     0.4688
+    ],
+    "NWPen": [
+     0.1562,
+     0.8125
+    ]
+   },
+   "added": "2026-12-24T18:30:00Z"
+  },
+  {
+   "id": "oreo-purple",
+   "name": "Oreo Purple",
+   "author": "varlesh e niivu",
+   "link": "https://github.com/varlesh/oreo-cursors",
+   "license": "GPL-2.0",
+   "animated": true,
+   "roles": {
+    "Arrow": "normal-select.cur",
+    "Help": "help-select.cur",
+    "AppStarting": "working-in-background.ani",
+    "Wait": "busy.ani",
+    "Crosshair": "precision-select.cur",
+    "IBeam": "text-select.cur",
+    "NWPen": "handwriting.cur",
+    "No": "unavailable.cur",
+    "SizeNS": "vertical-resize.cur",
+    "SizeWE": "horizontal-resize.cur",
+    "SizeNWSE": "diagonal-resize-1.cur",
+    "SizeNESW": "diagonal-resize-2.cur",
+    "SizeAll": "move.cur",
+    "UpArrow": "alt-select.cur",
+    "Hand": "link-select.cur"
+   },
+   "hot": {
+    "Arrow": [
+     0.25,
+     0.0312
+    ],
+    "Hand": [
+     0.4062,
+     0.125
+    ],
+    "IBeam": [
+     0.4688,
+     0.4688
+    ],
+    "Wait": [
+     0.4688,
+     0.4688
+    ],
+    "AppStarting": [
+     0.25,
+     0.0312
+    ],
+    "No": [
+     0.25,
+     0.0312
+    ],
+    "Help": [
+     0.25,
+     0.0312
+    ],
+    "SizeAll": [
+     0.4688,
+     0.4688
+    ],
+    "SizeWE": [
+     0.4688,
+     0.4688
+    ],
+    "SizeNWSE": [
+     0.4688,
+     0.4688
+    ],
+    "Crosshair": [
+     0.4688,
+     0.4688
+    ],
+    "NWPen": [
+     0.1562,
+     0.8125
+    ]
+   },
+   "added": "2026-12-24T18:30:00Z"
+  },
+  {
+   "id": "oreo-red",
+   "name": "Oreo Red",
+   "author": "varlesh e niivu",
+   "link": "https://github.com/varlesh/oreo-cursors",
+   "license": "GPL-2.0",
+   "animated": true,
+   "roles": {
+    "Arrow": "normal-select.cur",
+    "Help": "help-select.cur",
+    "AppStarting": "working-in-background.ani",
+    "Wait": "busy.ani",
+    "Crosshair": "precision-select.cur",
+    "IBeam": "text-select.cur",
+    "NWPen": "handwriting.cur",
+    "No": "unavailable.cur",
+    "SizeNS": "vertical-resize.cur",
+    "SizeWE": "horizontal-resize.cur",
+    "SizeNWSE": "diagonal-resize-1.cur",
+    "SizeNESW": "diagonal-resize-2.cur",
+    "SizeAll": "move.cur",
+    "UpArrow": "alt-select.cur",
+    "Hand": "link-select.cur"
+   },
+   "hot": {
+    "Arrow": [
+     0.25,
+     0.0312
+    ],
+    "Hand": [
+     0.4062,
+     0.125
+    ],
+    "IBeam": [
+     0.4688,
+     0.4688
+    ],
+    "Wait": [
+     0.4688,
+     0.4688
+    ],
+    "AppStarting": [
+     0.25,
+     0.0312
+    ],
+    "No": [
+     0.25,
+     0.0312
+    ],
+    "Help": [
+     0.25,
+     0.0312
+    ],
+    "SizeAll": [
+     0.4688,
+     0.4688
+    ],
+    "SizeWE": [
+     0.4688,
+     0.4688
+    ],
+    "SizeNWSE": [
+     0.4688,
+     0.4688
+    ],
+    "Crosshair": [
+     0.4688,
+     0.4688
+    ],
+    "NWPen": [
+     0.1562,
+     0.8125
+    ]
+   },
+   "added": "2026-12-24T18:30:00Z"
+  },
+  {
+   "id": "oreo-violet",
+   "name": "Oreo Violet",
+   "author": "varlesh e niivu",
+   "link": "https://github.com/varlesh/oreo-cursors",
+   "license": "GPL-2.0",
+   "animated": true,
+   "roles": {
+    "Arrow": "normal-select.cur",
+    "Help": "help-select.cur",
+    "AppStarting": "working-in-background.ani",
+    "Wait": "busy.ani",
+    "Crosshair": "precision-select.cur",
+    "IBeam": "text-select.cur",
+    "NWPen": "handwriting.cur",
+    "No": "unavailable.cur",
+    "SizeNS": "vertical-resize.cur",
+    "SizeWE": "horizontal-resize.cur",
+    "SizeNWSE": "diagonal-resize-1.cur",
+    "SizeNESW": "diagonal-resize-2.cur",
+    "SizeAll": "move.cur",
+    "UpArrow": "alt-select.cur",
+    "Hand": "link-select.cur"
+   },
+   "hot": {
+    "Arrow": [
+     0.25,
+     0.0312
+    ],
+    "Hand": [
+     0.4062,
+     0.125
+    ],
+    "IBeam": [
+     0.4688,
+     0.4688
+    ],
+    "Wait": [
+     0.4688,
+     0.4688
+    ],
+    "AppStarting": [
+     0.25,
+     0.0312
+    ],
+    "No": [
+     0.25,
+     0.0312
+    ],
+    "Help": [
+     0.25,
+     0.0312
+    ],
+    "SizeAll": [
+     0.4688,
+     0.4688
+    ],
+    "SizeWE": [
+     0.4688,
+     0.4688
+    ],
+    "SizeNWSE": [
+     0.4688,
+     0.4688
+    ],
+    "Crosshair": [
+     0.4688,
+     0.4688
+    ],
+    "NWPen": [
+     0.1562,
+     0.8125
+    ]
+   },
+   "added": "2026-12-24T18:30:00Z"
+  },
+  {
+   "id": "oreo-white",
+   "name": "Oreo White",
+   "author": "varlesh e niivu",
+   "link": "https://github.com/varlesh/oreo-cursors",
+   "license": "GPL-2.0",
+   "animated": true,
+   "roles": {
+    "Arrow": "normal-select.cur",
+    "Help": "help-select.cur",
+    "AppStarting": "working-in-background.ani",
+    "Wait": "busy.ani",
+    "Crosshair": "precision-select.cur",
+    "IBeam": "text-select.cur",
+    "NWPen": "handwriting.cur",
+    "No": "unavailable.cur",
+    "SizeNS": "vertical-resize.cur",
+    "SizeWE": "horizontal-resize.cur",
+    "SizeNWSE": "diagonal-resize-1.cur",
+    "SizeNESW": "diagonal-resize-2.cur",
+    "SizeAll": "move.cur",
+    "UpArrow": "alt-select.cur",
+    "Hand": "link-select.cur"
+   },
+   "hot": {
+    "Arrow": [
+     0.25,
+     0.0312
+    ],
+    "Hand": [
+     0.4062,
+     0.125
+    ],
+    "IBeam": [
+     0.4688,
+     0.4688
+    ],
+    "Wait": [
+     0.4688,
+     0.4688
+    ],
+    "AppStarting": [
+     0.25,
+     0.0312
+    ],
+    "No": [
+     0.25,
+     0.0312
+    ],
+    "Help": [
+     0.25,
+     0.0312
+    ],
+    "SizeAll": [
+     0.4688,
+     0.4688
+    ],
+    "SizeWE": [
+     0.4688,
+     0.4688
+    ],
+    "SizeNWSE": [
+     0.4688,
+     0.4688
+    ],
+    "Crosshair": [
+     0.4688,
+     0.4688
+    ],
+    "NWPen": [
+     0.1562,
+     0.8125
+    ]
+   },
+   "added": "2026-12-24T18:30:00Z"
+  }
+ ]
+}
