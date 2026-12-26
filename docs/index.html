@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SouzaPaper | Wallpapers animados no seu Windows</title>
-<meta name="description" content="SouzaPaper: wallpapers animados, widgets, cursores e barra de tarefas personalizada para Windows 10 e 11. Grátis para começar.">
+<meta name="description" content="SouzaPaper: wallpapers animados, widgets, cursores e dock personalizado para Windows 10 e 11. Grátis para começar.">
 <meta name="theme-color" content="#170f0e">
 <link rel="icon" href="img/logo.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -237,7 +237,7 @@ footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px}
 <main>
 <div class="hero"><div class="walls" id="walls"></div><div class="wrap" style="width:100%">
   <div class="txt"><h1>Seu PC com a cara que você sempre quis.</h1>
-  <p class="lead">Wallpapers animados, widgets na área de trabalho, cursores e barra de tarefas no seu estilo. Tudo num app só, simples de usar.</p>
+  <p class="lead">Wallpapers animados, widgets na área de trabalho, cursores e um dock no seu estilo. Tudo num app só, simples de usar.</p>
   <div class="ctas">
     <a class="btn main dl" href="#"><svg class="i"><use href="#down"/></svg>Baixar grátis</a>
     <a class="btn ghost" href="#preco"><span>Ver o Pro por <span class="pp">R$ 19,99</span></span></a>
@@ -269,8 +269,8 @@ footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px}
     <div><h2>O wallpaper troca sozinho</h2><p class="sub">Escolha a cada hora, uma vez por dia ou um para o dia e outro para a noite. Ele usa os seus favoritos ou os que você já baixou.</p></div>
   </div>
   <div class="new">
-    <div class="pic"><img loading="lazy" src="img/a_barra.jpg" width="1400" height="820" alt="Tela da barra de tarefas, com a prévia ao lado das opções"></div>
-    <div><h2>A barra de tarefas entra no clima</h2><p class="sub">Transparente, vidro, colorida ou um dock flutuante estilo Mac. Você vê a prévia antes de aplicar.</p></div>
+    <div class="pic"><img loading="lazy" src="img/a_barra.jpg" width="1400" height="820" alt="Tela do dock, com a prévia ao lado dos estilos"></div>
+    <div><h2>Um dock no lugar da barra</h2><p class="sub">Vidro, neon, ilhas, bolhas e mais. Você vê a prévia antes de ligar, e volta à barra normal quando quiser.</p></div>
   </div>
 </div></section>
 
@@ -285,7 +285,7 @@ footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px}
   <p class="sub">É a sua área de trabalho inteira, do jeito que você gosta.</p>
   <div class="feats">
     <div><svg class="i"><use href="#film"/></svg><h3>Wallpapers animados</h3><p>Vídeos e imagens em até 4K, com novidades toda semana. Um por monitor, com posição e zoom ajustáveis.</p></div>
-    <div><svg class="i"><use href="#grid"/></svg><h3>Widgets</h3><p>Relógio grande, dia da semana, clima, música tocando, calendário e nota. Arrasta e solta.</p></div>
+    <div><svg class="i"><use href="#grid"/></svg><h3>Widgets</h3><p>Relógio grande, dia da semana, clima, música com a capa, atalhos, medidores do PC, calendário e nota. Arrasta e solta.</p></div>
     <div><svg class="i"><use href="#star"/></svg><h3>Estilo Souza</h3><p>Um layout pronto, bonito de primeira. Um clique e sua tela fica igual à nossa.</p></div>
     <div><svg class="i"><use href="#mouse"/></svg><h3>Cursores do mouse</h3><p>Troque a setinha do Windows dentro do app, sem instalar nada à parte.</p></div>
     <div><svg class="i"><use href="#task"/></svg><h3>Abre com o Windows</h3><p>Ligou o PC, seu wallpaper e seus widgets já voltam para o lugar.</p></div>
@@ -331,9 +331,9 @@ const ic=n=>`<svg class="i" aria-hidden="true"><use href="#${n}"/></svg>`;
 $("#yr").textContent=new Date().getFullYear();
 
 /* textos em lista */
-$("#free").innerHTML=["Alguns wallpapers em imagem","Alguns wallpapers animados","Widget de calendário","Alguns cursores","Temas do app"].map(t=>`<li>${ic("ok")}${t}</li>`).join("")
- +["Barra de tarefas e dock","Galeria completa e novidades semanais"].map(t=>`<li class="no">${ic("x")}<span>Não inclui: ${t[0].toLowerCase()+t.slice(1)}</span></li>`).join("");
-$("#prol").innerHTML=["Galeria completa, com novidades toda semana","Todos os widgets e o Estilo Souza","Todos os cursores","Barra de tarefas e dock","Melhorar qualidade das imagens","Atualizações inclusas"].map(t=>`<li>${ic("ok")}${t}</li>`).join("");
+$("#free").innerHTML=["Alguns wallpapers em imagem","Alguns wallpapers animados","Widget de calendário","Alguns cursores","Dock simples","Temas do app"].map(t=>`<li>${ic("ok")}${t}</li>`).join("")
+ +["Todos os estilos de dock","Galeria completa e novidades semanais"].map(t=>`<li class="no">${ic("x")}<span>Não inclui: ${t[0].toLowerCase()+t.slice(1)}</span></li>`).join("");
+$("#prol").innerHTML=["Galeria completa, com novidades toda semana","Todos os widgets e o Estilo Souza","Todos os cursores","Todos os estilos de dock","Melhorar qualidade das imagens","Atualizações inclusas"].map(t=>`<li>${ic("ok")}${t}</li>`).join("");
 $("#faq").innerHTML=[
 ["Deixa o PC lento?","Você escolhe se o seu PC é fraco, médio ou forte, e o app ajusta a qualidade. Ele pausa sozinho em jogos, tela cheia e quando está na bateria."],
 ["Funciona em qual Windows?","Windows 10 e Windows 11, em PC ou notebook. Funciona com mais de um monitor."],
