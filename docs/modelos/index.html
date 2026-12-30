@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Discord pronto | Souza Store</title>
+<meta name="description" content="Escolha um modelo e veja o servidor por dentro: canais, cargos e permissões já prontos.">
+<meta name="theme-color" content="#0a1838">
+<link rel="icon" href="logo.png">
+<style>
+@font-face{font-family:Exo2;src:url(fontes/Exo2-800i.woff);font-weight:800;font-style:italic;font-display:swap}
+@font-face{font-family:Geist;src:url(fontes/Geist.woff2);font-weight:100 900;font-display:swap}
+@property --cor{syntax:'<color>';inherits:true;initial-value:#5aa0ff}
+@property --escuro{syntax:'<color>';inherits:true;initial-value:#0a1838}
+*{box-sizing:border-box;margin:0}
+html{background:var(--escuro);color-scheme:dark;scroll-behavior:smooth}
+:root{--cor:#5aa0ff;--escuro:#0a1838;--suave:cubic-bezier(.2,.8,.2,1);transition:--cor .6s,--escuro .6s}
+body{font:400 16px/1.5 Geist,system-ui,sans-serif;color:#fff;background:var(--escuro);overflow-x:hidden}
+button,input{font:inherit;color:inherit;border:0;background:none}button{cursor:pointer}a{color:inherit}
+:focus-visible{outline:2px solid #fff;outline-offset:2px}
+h1,h2{font:italic 800 48px/1.02 Exo2,Geist,sans-serif;text-wrap:balance}
+.bt{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 24px;border-radius:12px;background:var(--cor);color:#07090d;font-weight:600;text-decoration:none;transition:transform .15s,filter .2s}
+.bt:hover{filter:brightness(1.1)}.bt:active{transform:scale(.98)}
+
+.loja{position:relative;height:100svh;min-height:720px;max-height:1080px;display:grid;grid-template-columns:minmax(0,43fr) minmax(0,57fr);grid-template-rows:auto 1fr auto;padding:0 40px 40px;overflow:hidden}
+#cena{position:absolute;inset:0;width:100%;height:100%;touch-action:pan-y;cursor:grab}#cena:active{cursor:grabbing}
+.topo{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;height:76px;z-index:2}
+.marca{display:flex;align-items:center;gap:10px;font-weight:600;text-decoration:none}.marca img{width:36px;height:36px;object-fit:contain}
+.topo .bt{min-height:44px;padding:0 20px}
+.fala{z-index:2;pointer-events:none;padding-top:8px;max-width:480px}
+.fala p{margin-top:12px;color:#ffffffd0;max-width:38ch}
+.abas{grid-row:3;z-index:2;display:flex;gap:8px;align-self:end}
+.abas button{flex:1;min-width:0;text-align:left;padding:12px 16px;border-radius:14px;background:#090b12d9;transition:background .25s,color .25s}
+.abas b{display:block;font-weight:600;font-size:17px}.abas span{display:block;font-size:13px;line-height:1.35;color:#ffffffb8}
+.abas button:hover{background:#1a1e2a}.abas [aria-selected=true]{background:var(--cor);color:#07090d}.abas [aria-selected=true] span{color:#07090dcc}
+
+.lado{grid-column:2;grid-row:2/4;z-index:2;display:flex;flex-direction:column;min-height:0;perspective:1800px;padding-left:16px}
+.barra{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;justify-content:space-between;margin-bottom:14px}
+.como{display:flex;gap:4px;padding:4px;border-radius:12px;background:#0006}
+.como button{min-height:36px;padding:0 14px;border-radius:9px;font-size:14px;font-weight:500;color:#ffffffc4;transition:background .2s,color .2s}.como button:hover{color:#fff}
+.como [aria-checked=true]{background:#fff;color:#0b0d12}
+.rotulo{display:flex;align-items:center;gap:10px;font-size:14px;color:#ffffffd0}
+.rotulo input{height:44px;width:190px;padding:0 14px;border-radius:12px;background:#0006;color:#fff}.rotulo input::placeholder{color:#ffffff90}
+
+/* o Discord */
+.dc{flex:1;min-height:0;display:grid;grid-template-columns:64px 256px minmax(0,1fr) 176px;border-radius:14px;overflow:hidden;background:#1a1a1e;color:#dfe0e2;font-size:15px;box-shadow:0 30px 70px #0009,0 0 0 1px #ffffff1a;transform:rotateY(var(--ry,-7deg)) rotateX(var(--rx,2deg));transform-origin:0 50%;transition:transform .5s var(--suave)}
+.dc.troca{animation:troca .65s var(--suave)}
+@keyframes troca{0%{transform:rotateY(-64deg) translateX(120px);opacity:0}100%{transform:rotateY(var(--ry,-7deg)) rotateX(var(--rx,2deg))}}
+.trilho{background:#121214;padding:12px 0;display:flex;flex-direction:column;align-items:center;gap:8px}
+.trilho button{position:relative;width:44px;height:44px;border-radius:14px;background:#2a2a30;font-size:20px;color:#fff;transition:background .2s}
+.trilho button::before{content:"";position:absolute;left:-10px;top:50%;width:4px;height:8px;border-radius:0 4px 4px 0;background:#fff;transform:translateY(-50%) scaleY(0);transition:.25s var(--suave)}
+.trilho button:hover::before{transform:translateY(-50%) scaleY(1)}.trilho [aria-current=true]::before{transform:translateY(-50%) scaleY(4)}
+.trilho [aria-current=true]{background:var(--cor);color:#07090d}
+.canais{background:#121214;display:flex;flex-direction:column;min-height:0;border-left:1px solid #ffffff0f;border-top-left-radius:8px}
+.srv{height:48px;flex:none;padding:0 16px;display:flex;align-items:center;font-weight:600;border-bottom:1px solid #ffffff12;white-space:nowrap;overflow:hidden}.srv span{overflow:hidden;text-overflow:ellipsis}
+.lista{overflow-y:auto;padding:4px 8px 16px;scrollbar-width:thin;scrollbar-color:#3a3a42 transparent;flex:1}
+.cat{display:flex;width:100%;align-items:center;gap:4px;padding:14px 8px 4px;font-size:13px;font-weight:500;color:#9a9ba3;text-align:left}.cat:hover{color:#dfe0e2}
+.cat i{width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg) translate(-1px,-1px);transition:transform .2s;margin-left:4px}.cat[aria-expanded=false] i{transform:rotate(-45deg)}
+.can{display:flex;width:100%;align-items:center;gap:8px;min-height:34px;padding:0 8px;border-radius:8px;color:#94959c;text-align:left;font-weight:500}
+.can svg{flex:none;width:18px;height:18px}.can span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.can:hover{background:#ffffff0c;color:#dfe0e2}.can[aria-current=true]{background:#ffffff1c;color:#fff}
+.novo{animation:entra .45s var(--suave) both}@keyframes entra{from{opacity:0;transform:translateX(-14px)}}
+.novo .can,.novo .cat{animation:pisca 1.5s}@keyframes pisca{0%,40%{color:var(--cor)}}
+.sala{display:flex;flex-direction:column;min-width:0;min-height:0;border-left:1px solid #ffffff0f}
+.sala header{height:48px;flex:none;display:flex;align-items:center;gap:8px;padding:0 16px;font-weight:600;border-bottom:1px solid #ffffff12}.sala header svg{width:20px;color:#94959c;flex:none}.sala header span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.meio{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;justify-content:flex-end;padding:16px}
+.bola{width:60px;height:60px;border-radius:50%;background:#2c2c33;display:grid;place-items:center;margin-bottom:12px}.bola svg{width:34px;color:#fff}
+.meio h3{font-size:25px;line-height:1.2;font-weight:700;color:#fff;overflow-wrap:anywhere}.meio>p{margin-top:8px;color:#b9bac1;max-width:46ch}
+.quem{margin:18px 0 4px;display:grid;gap:10px;font-size:14px}.quem div{display:grid;grid-template-columns:100px 1fr;align-items:start}.quem dt{color:#94959c;line-height:26px}.quem dd{display:flex;flex-wrap:wrap;gap:4px;margin:0}
+.eti{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 9px;border-radius:7px;background:#2a2a30;font-size:13px}.eti::before{content:"";width:9px;height:9px;border-radius:50%;background:var(--c)}
+.caixa{margin:0 12px 14px;min-height:46px;border-radius:9px;background:#27272c;display:flex;align-items:center;padding:8px 14px;color:#8b8c94;font-size:14px;line-height:1.35}
+.cargos{background:#18181b;border-left:1px solid #ffffff0f;padding:16px 12px;overflow:auto;scrollbar-width:none}.cargos h4{font-size:13px;font-weight:500;color:#9a9ba3;margin-bottom:8px}
+.cargo{white-space:nowrap;display:flex;align-items:center;gap:8px;min-height:34px;font-size:13.5px;font-weight:500;color:var(--c)}.cargo::before{content:"";width:11px;height:11px;border-radius:50%;background:var(--c);flex:none}
+
+.faixa{background:var(--cor);color:#07090d;padding:88px 40px;position:relative}
+.dentro{max-width:1180px;margin:auto}
+.tres{display:grid;grid-template-columns:1.1fr 1fr 1fr;gap:40px;margin-top:40px;padding:0;list-style:none;counter-reset:n}
+.tres li{counter-increment:n}.tres li::before{content:counter(n);font:italic 800 64px/1 Exo2}.tres b{display:block;font-size:20px;font-weight:600;margin:8px 0 4px}.tres p{max-width:32ch;color:#07090ddd}
+.vem{padding:88px 40px;background:var(--escuro)}
+.vem .dentro{display:grid;grid-template-columns:1fr 1fr;gap:32px 72px;align-items:start}
+.vem ul{list-style:none;padding:0}.vem li{padding:14px 0;border-bottom:1px solid #ffffff24;font-size:18px}.vem li:last-child{border:0}
+.vem h2{font-size:40px;margin-bottom:16px}.nao{color:#ffffffb8}
+.fim{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:20px;align-items:center;justify-content:space-between;margin-top:24px;padding:28px 32px;border-radius:20px;background:#0005}.fim p{font-size:20px;font-weight:500}
+.sem3d #cena{display:none}
+
+@media(max-width:1280px){.dc{grid-template-columns:60px 244px minmax(0,1fr)}.cargos{display:none}}
+@media(max-width:1000px){
+ .loja{display:flex;flex-direction:column;height:auto;max-height:none;padding:0 16px 32px;min-height:0}
+ h1{font-size:36px}.topo{height:64px}.fala{max-width:none}.palco{height:330px;margin:0 -16px;position:relative;order:2}
+ .topo{order:0}.fala{order:1}.abas{order:3;align-self:stretch;margin-top:-8px}.lado{order:4;padding:0;margin-top:20px}
+ .abas button{padding:10px 8px;text-align:center;min-height:52px}.abas b{font-size:15px}.abas span{display:none}
+ .dc{height:640px;flex:none;grid-template-columns:minmax(0,1fr);grid-template-rows:330px minmax(0,1fr);transform:none!important}
+ .trilho{display:none}.sala{border-top:1px solid #ffffff1a}.meio{justify-content:flex-start}.bola{display:none}.canais{border:0}
+ .can{min-height:42px}.barra{flex-direction:column;align-items:stretch}.como button{flex:1;padding:0 4px;min-height:44px}.rotulo{justify-content:space-between}.rotulo input{flex:1;width:auto}
+ .faixa,.vem{padding:64px 20px}.tres,.vem .dentro{grid-template-columns:1fr}.vem h2,.faixa h2{font-size:34px}.fim{padding:24px 20px}.fim .bt{width:100%}
+ @keyframes troca{0%{opacity:0;transform:translateY(20px)}}
+}
+@media(min-width:1001px){.palco{position:absolute;inset:0}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main class="loja" id="loja">
+  <div class="palco"><canvas id="cena" aria-hidden="true"></canvas></div>
+  <div class="topo"><a class="marca" href="#loja"><img src="logo.png" alt="">Souza Store</a><a class="bt" data-dc>Comprar no Discord</a></div>
+  <div class="fala"><h1>Seu Discord já montado</h1><p>Escolha um modelo e passeie por dentro dele antes de comprar.</p></div>
+  <div class="abas" role="tablist" aria-label="Modelos"></div>
+  <section class="lado" aria-label="Prévia do servidor">
+    <div class="barra">
+      <div class="rotulo"><span id="vc">Ver como</span><div class="como" role="radiogroup" aria-labelledby="vc"></div></div>
+      <label class="rotulo"><span>Sua loja</span><input id="nome" maxlength="28" placeholder="Escreva o nome" autocomplete="off"></label>
+    </div>
+    <div class="dc" id="dc">
+      <nav class="trilho" aria-label="Servidores"></nav>
+      <div class="canais"><div class="srv"><span></span></div><div class="lista"></div></div>
+      <div class="sala" aria-live="polite"><header></header><div class="meio"></div><div class="caixa"></div></div>
+      <aside class="cargos"></aside>
+    </div>
+  </section>
+</main>
+<section class="faixa"><div class="dentro"><h2>Do pagamento ao servidor aberto</h2>
+  <ol class="tres"><li><b>Você recebe um link</b><p>Ele chega na entrega da sua compra, no Discord.</p></li><li><b>Põe o nome e a foto</b><p>O link abre dentro do seu próprio Discord.</p></li><li><b>Clica em Criar</b><p>O servidor nasce na sua conta, com tudo no lugar.</p></li></ol></div></section>
+<section class="vem"><div class="dentro">
+  <div><h2>O que vem</h2><ul id="vem"></ul></div>
+  <div class="nao"><h2>O que você coloca</h2><ul><li>O nome, a foto e os seus preços</li><li>Os textos de cada canal</li><li>Os bots que você quiser usar</li></ul></div>
+  <div class="fim"><p id="fim"></p><a class="bt" data-dc>Comprar no Discord</a></div>
+</div></section>
+<script src="modelos.js"></script>
+<script>
+const $ = (s, p = document) => p.querySelector(s), $$ = (s, p = document) => [...p.querySelectorAll(s)];
+const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
+const I = { txt: 'M10 3 8 21M16 3l-2 18M4 8.5h17M3 15.5h17', voz: 'M4 9v6h4l5 4V5L8 9H4ZM16.5 8.5a5 5 0 0 1 0 7M19 6a8.500 8.500 0 0 1 0 12', cad: 'M4 11h16v9H4zM8 11V8a4 4 0 0 1 8 0v3' };
+const ico = n => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${I[n]}"/></svg>`;
+const NIVEL = { visitante: 0, cliente: 1, vip: 2, equipe: 3 }, PEDE = { ler: 0, falar: 0, cliente: 1, vip: 2, equipe: 3 };
+let mi = 0, como = 'visitante', canal = null; const fechadas = new Set();
+
+const cargosDe = (m, min) => m.cargos.filter(c => c[2] && (c[2] === 'dono' || (NIVEL[c[2]] ?? 9) >= min));
+const vez = m => ({ visitante: 'Visitante', cliente: m.cargos.find(c => c[2] === 'cliente')[0].replace(/^\S+ /, ''), vip: m.cargos.find(c => c[2] === 'vip')[0].replace(/^\S+ /, ''), equipe: 'Equipe' });
+const escreve = (q, exc) => exc ? PEDE[exc] : q === 'ler' ? 3 : PEDE[q];
+const loja = () => $('#nome').value.trim() || MODELOS[mi].loja;
+
+MODELOS.forEach((m, i) => {
+  const b = el('button'); b.role = 'tab'; b.append(el('b', '', m.nome), el('span', '', m.frase)); b.onclick = () => irPara(i); $('.abas').append(b);
+  const s = el('button', '', m.icone); s.setAttribute('aria-label', m.nome); s.onclick = () => irPara(i); $('.trilho').append(s);
+});
+$('.abas').onkeydown = e => { const d = { ArrowRight: 1, ArrowLeft: 2 }[e.key]; if (d) { irPara((mi + d) % 3); $$('.abas button')[mi].focus(); } };
+$$('[data-dc]').forEach(a => { a.href = CONVITE; a.target = '_blank'; a.rel = 'noopener'; });
+
+function pessoas() {
+  const n = vez(MODELOS[mi]); $('.como').replaceChildren(...Object.keys(NIVEL).map(k => { const b = el('button', '', n[k]); b.role = 'radio'; b.setAttribute('aria-checked', k === como); b.onclick = () => verComo(k); return b; }));
+}
+function lista(antes) {
+  const m = MODELOS[mi], L = $('.lista'); L.replaceChildren(); let achou = false;
+  m.cats.forEach(([nome, q, cs]) => {
+    if (NIVEL[como] < PEDE[q]) return;
+    const g = el('div', antes != null && antes < PEDE[q] ? 'novo' : ''), c = el('button', 'cat', nome), chave = m.id + nome; c.append(el('i')); c.setAttribute('aria-expanded', !fechadas.has(chave));
+    c.onclick = () => { fechadas.has(chave) ? fechadas.delete(chave) : fechadas.add(chave); lista(); }; g.append(c);
+    cs.forEach(x => { const voz = x[0].startsWith('voz:'), sel = canal && canal[0] === x[0]; if (sel) achou = true; if (fechadas.has(chave) && !sel) return;
+      const b = el('button', 'can'); b.innerHTML = ico(PEDE[q] ? 'cad' : voz ? 'voz' : 'txt'); b.append(el('span', '', x[0].replace('voz:', ''))); if (sel) b.setAttribute('aria-current', true); b.onclick = () => { canal = x; lista(); }; g.append(b); });
+    L.append(g);
+  });
+  if (!achou) { canal = m.cats[0][2][0]; return lista(antes); }
+  sala(); $('.cargos').replaceChildren(el('h4', '', `Cargos: ${m.cargos.length}`), ...m.cargos.map(([n, c]) => { const d = el('div', 'cargo', n); d.style.setProperty('--c', c); return d; }));
+}
+function sala() {
+  const m = MODELOS[mi], cat = m.cats.find(c => c[2].includes(canal)), voz = canal[0].startsWith('voz:'), nome = canal[0].replace('voz:', ''), esc = escreve(voz && cat[1] === 'ler' && !canal[2] ? 'falar' : cat[1], canal[2]);
+  const h = $('.sala header'); h.innerHTML = ico(voz ? 'voz' : 'txt'); h.append(el('span', '', nome));
+  const bola = el('div', 'bola'); bola.innerHTML = ico(voz ? 'voz' : 'txt');
+  const dl = el('dl', 'quem'), linha = (t, min) => { const d = el('div'), dd = el('dd'); (min ? cargosDe(m, min).map(c => [c[0], c[1]]) : [['Todo mundo', '#c4c5cc']]).forEach(([n, c]) => { const e = el('span', 'eti', n); e.style.setProperty('--c', c); dd.append(e); }); d.append(el('dt', '', t), dd); dl.append(d); };
+  linha('Quem vê', PEDE[cat[1]]); linha(voz ? 'Quem entra' : 'Quem escreve', esc);
+  $('.meio').replaceChildren(bola, el('h3', '', nome), el('p', '', canal[1]), dl);
+  $('.caixa').textContent = NIVEL[como] >= esc ? (voz ? 'Você pode entrar nesta sala' : 'Conversar em ' + nome) : voz ? 'Só a equipe entra e puxa o cliente' : 'Você não tem permissão para enviar mensagens neste canal.';
+}
+function verComo(k) { const antes = NIVEL[como]; como = k; pessoas(); lista(antes); const n = $('.novo'); if (n) $('.lista').scrollTo({ top: n.offsetTop - $('.lista').offsetTop - 40, behavior: 'smooth' }); }
+function irPara(i, arrasto) {
+  const mudou = i !== mi; mi = i; const m = MODELOS[i]; if (mudou) canal = null;
+  document.documentElement.style.setProperty('--cor', m.cor); document.documentElement.style.setProperty('--escuro', m.escuro); $('meta[name=theme-color]').content = m.escuro;
+  $$('.abas button').forEach((b, k) => { b.setAttribute('aria-selected', k === i); b.tabIndex = k === i ? 0 : -1; }); $$('.trilho button').forEach((b, k) => b.setAttribute('aria-current', k === i));
+  $('.srv span').textContent = loja(); pessoas(); lista(); if (mudou) { $('.lista').scrollTop = 0; const d = $('#dc'); d.classList.remove('troca'); void d.offsetWidth; d.classList.add('troca'); history.replaceState(null, '', '#' + m.id); }
+  const todos = m.cats.flatMap(c => c[2]), voz = todos.filter(c => c[0].startsWith('voz:')).length;
+  $('#vem').replaceChildren(...[`${m.cats.length} categorias e ${todos.length} canais, ${voz} deles de voz`, `${m.cargos.length} cargos com nome, cor e permissões`, `Áreas de ${vez(m).cliente}, ${vez(m).vip} e Equipe já fechadas`, 'Canais da loja onde só a equipe escreve'].map(t => el('li', '', t)));
+  $('#fim').textContent = `Gostou do modelo ${m.nome}? O preço está no nosso Discord.`; window.LOJA3D?.ir(i);
+}
+$('#nome').oninput = () => $('.srv span').textContent = loja();
+const doLink = () => Math.max(0, MODELOS.findIndex(m => '#' + m.id === location.hash));
+addEventListener('hashchange', () => { if (MODELOS.some(m => '#' + m.id === location.hash)) irPara(doLink()); });
+// a janela acompanha o mouse e fica reta quando a pessoa usa
+if (matchMedia('(hover:hover) and (min-width:1001px) and (prefers-reduced-motion:no-preference)').matches) {
+  const d = $('#dc'); let usando = false; d.onpointerenter = () => { usando = true; d.style.setProperty('--ry', '0deg'); d.style.setProperty('--rx', '0deg'); }; d.onpointerleave = () => usando = false;
+  addEventListener('pointermove', e => { if (usando) return; d.style.setProperty('--ry', (-7 + (e.clientX / innerWidth - .5) * 6) + 'deg'); d.style.setProperty('--rx', (2 - (e.clientY / innerHeight - .5) * 5) + 'deg'); });
+}
+irPara(doLink()); if (location.hash && MODELOS.some(m => '#' + m.id === location.hash)) scrollTo(0, 0);
+</script>
+<script src="three.min.js"></script>
+<script>document.fonts.load('800 italic 40px Exo2').finally(() => { const s = document.createElement('script'); s.src = 'cena.js'; s.onload = () => window.LOJA3D?.ir(mi, true); document.body.append(s); });</script>
+</body>
+</html>
